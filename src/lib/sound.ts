@@ -1,0 +1,140 @@
+"use client";
+
+// Procedural 8-bit sound synthesis via Web Audio API.
+// No audio files needed — tones are generated on demand.
+
+type SoundKind =
+  | "feed"
+  | "play"
+  | "pet"
+  | "clean"
+  | "train"
+  | "walk"
+  | "sleep"
+  | "wake"
+  | "chat"
+  | "evolution";
+
+let _ctx: AudioContext | null = null;
+let _muted = false;
+
+function ctx(): AudioContext {
+  if (!_ctx) {
+    _ctx = new (window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext)();
+  }
+  // Resume if suspended (browsers block autoplay until user gesture)
+  if (_ctx.state === "suspended") void _ctx.resume();
+  return _ctx;
+}
+
+// ADSR with a snappy 60ms release — 8-bit tones need a crisp cutoff, not
+// a long linear decay. Short durations (< ~80ms) collapse gracefully to
+// attack→release since the sustain anchor clamps to the attack end.
+const ATTACK = 0.005;
+const RELEASE = 0.06;
+
+function tone(
+  freq: number,
+  start: number,
+  dur: number,
+  type: OscillatorType = "square",
+  vol = 0.12,
+) {
+  const c = ctx();
+  const osc = c.createOscillator();
+  const gain = c.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  const sustainAt = start + Math.max(ATTACK, dur - RELEASE);
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(vol, start + ATTACK);
+  gain.gain.setValueAtTime(vol, sustainAt);
+  gain.gain.linearRampToValueAtTime(0, start + dur);
+  osc.connect(gain);
+  gain.connect(c.destination);
+  osc.start(start);
+  osc.stop(start + dur + 0.01);
+}
+
+function seq(
+  freqs: number[],
+  spacing: number,
+  dur: number,
+  type: OscillatorType = "square",
+  vol = 0.12,
+) {
+  const t = ctx().currentTime;
+  freqs.forEach((f, i) => tone(f, t + i * spacing, dur, type, vol));
+}
+
+export function setMuted(val: boolean) {
+  _muted = val;
+  try {
+    localStorage.setItem("clau:muted", val ? "1" : "0");
+  } catch {
+    // noop
+  }
+}
+
+export function loadMutedPref(): boolean {
+  try {
+    return localStorage.getItem("clau:muted") === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function isMuted() {
+  return _muted;
+}
+
+export function playSound(kind: SoundKind) {
+  if (_muted || typeof window === "undefined") return;
+  try {
+    switch (kind) {
+      case "feed":
+        seq([220, 330, 440], 0.1, 0.09, "square", 0.13);
+        break;
+      case "play":
+        seq([330, 440, 550, 660], 0.11, 0.09, "square", 0.11);
+        break;
+      case "pet":
+        seq([660, 880, 1100], 0.14, 0.16, "triangle", 0.08);
+        break;
+      case "clean":
+        seq([440, 370, 330, 220], 0.1, 0.1, "sine", 0.1);
+        break;
+      case "train":
+        seq([220, 330, 440, 550, 440], 0.09, 0.08, "square", 0.12);
+        break;
+      case "walk":
+        seq([220, 165, 220, 165], 0.2, 0.06, "square", 0.08);
+        break;
+      case "sleep":
+        seq([440, 370, 330, 262], 0.25, 0.2, "sine", 0.08);
+        break;
+      case "wake":
+        seq([330, 440, 550, 660, 880, 660], 0.07, 0.06, "square", 0.14);
+        break;
+      case "chat": {
+        const t = ctx().currentTime;
+        tone(660, t, 0.08, "triangle", 0.07);
+        tone(880, t + 0.1, 0.12, "triangle", 0.07);
+        break;
+      }
+      case "evolution": {
+        // Ascending arpeggio then triumphant chord
+        const t = ctx().currentTime;
+        [262, 330, 392, 523, 659, 784, 1047].forEach((f, i) =>
+          tone(f, t + i * 0.08, 0.1, "square", 0.14),
+        );
+        [523, 659, 784].forEach((f) => tone(f, t + 0.8, 0.5, "square", 0.1));
+        break;
+      }
+    }
+  } catch {
+    // AudioContext unavailable — silently skip
+  }
+}

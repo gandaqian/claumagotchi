@@ -1,26 +1,215 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Tailwind v4 strips bare @keyframes from output unless a @theme block is
+   present in the file. We apply animations via inline style, so Tailwind's
+   utility scanner never "sees" clau-* names. The empty @theme block below
+   keeps the custom-properties pipeline active and prevents the strip.
+   If you remove this, every @keyframes clau-* rule below disappears and
+   no animations render. */
+@theme {}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #1c1a18;
+  font-family: 'Space Grotesk', -apple-system, sans-serif;
+  color: #FFF3E6;
+  overflow: hidden;
+}
+* { box-sizing: border-box; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 243, 230, .1); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* Base pet animations */
+/* Non-uniform breath: body deforms (squish-up) instead of uniform zoom.
+   transform-origin bottom so belly anchors while top rises. */
+@keyframes clau-breathe {
+  0%,100% { transform: scaleY(1) scaleX(1) translateY(0); }
+  50%     { transform: scaleY(1.07) scaleX(1.04) translateY(-3px); }
+}
+/* Hop: outer translateY only — squash lives on inner layer via clau-hop-squash */
+@keyframes clau-hop {
+  0%,100% { transform: translateY(0); }
+  20%     { transform: translateY(-14px); }
+  50%     { transform: translateY(-4px); }
+  75%     { transform: translateY(-10px); }
+}
+/* Hop inner squash: stretches at peak, squashes on landing */
+@keyframes clau-hop-squash {
+  0%,100% { transform: scaleX(1) scaleY(1); }
+  10%     { transform: scaleX(.95) scaleY(1.08); }   /* takeoff stretch */
+  20%     { transform: scaleX(.95) scaleY(1.08); }   /* peak */
+  33%     { transform: scaleX(1.1)  scaleY(.85); }   /* landing squash */
+  45%     { transform: scaleX(1)    scaleY(1); }
+  55%     { transform: scaleX(.97)  scaleY(1.05); }
+  75%     { transform: scaleX(1.05) scaleY(.92); }
+  90%     { transform: scaleX(1)    scaleY(1); }
+}
+@keyframes clau-zzz { 0%{opacity:0; transform:translate(0,0) scale(.7)} 30%{opacity:1} 100%{opacity:0; transform:translate(12px,-20px) scale(1)} }
+@keyframes clau-caret { 0%,49%{opacity:1} 50%,100%{opacity:0} }
+@keyframes clau-scan { 0%{transform:translateY(-100%)} 100%{transform:translateY(100%)} }
+@keyframes clau-live { 0%,100%{opacity:.45} 50%{opacity:1} }
+@keyframes clau-slidein { from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:translateY(0)} }
+@keyframes clau-jitter { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-1px,1px)} 75%{transform:translate(1px,-1px)} }
+
+/* Ear/antennae occasional flick — mostly still with rare twitch */
+@keyframes clau-ear-twitch {
+  0%,88%,100% { transform: translate(0,0) rotate(0); }
+  92%         { transform: translate(0,-1px) rotate(3deg); }
+  96%         { transform: translate(0,0) rotate(-1deg); }
+}
+/* Idle fidget: weight-shift + head tilt layered over breath. Two axes so
+   between breaths the creature still reads as alive, not frozen. */
+@keyframes clau-idle-fidget {
+  0%,60%,100% { transform: translate(0,0) rotate(0); }
+  70%         { transform: translate(-5px,-2px) rotate(-1.5deg); }
+  80%         { transform: translate(0,0) rotate(0); }
+  90%         { transform: translate(5px,-1px) rotate(1.5deg); }
+  96%         { transform: translate(2px,-2px) rotate(0.8deg); }
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/* Expressive mood cues */
+/* Wobble: rotate + translate (not pure metronome) */
+@keyframes clau-wobble  {
+  0%,100% { transform: rotate(-3deg) translateX(-1px); }
+  50%     { transform: rotate(3deg)  translateX(1px); }
+}
+/* Shiver: stronger translate + tilt for feral rage */
+@keyframes clau-shiver  {
+  0%,100% { transform: translate(0,0) rotate(0); }
+  20%     { transform: translate(-2px,0) rotate(-1.5deg); }
+  40%     { transform: translate(2px,0)  rotate(1.5deg); }
+  60%     { transform: translate(-2px,1px) rotate(-1deg); }
+  80%     { transform: translate(3px,0)  rotate(1deg); }
+}
+/* Old sway kept for sad-clouds overlay reuse — but vibing now uses clau-groove */
+@keyframes clau-sway    { 0%,100%{transform:translateX(-3px) rotate(-2deg)} 50%{transform:translateX(3px) rotate(2deg)} }
+/* Groove: figure-8 head bob dance */
+@keyframes clau-groove  {
+  0%,100% { transform: translate(-4px, 0)   rotate(-3deg); }
+  25%     { transform: translate(0,  -3px)  rotate(0deg); }
+  50%     { transform: translate(4px, 0)    rotate(3deg); }
+  75%     { transform: translate(0,   2px)  rotate(0deg); }
+}
+/* Nod variants — was one-size-fits-all, now split */
+@keyframes clau-nod-sad {
+  0%,100% { transform: translateY(4px) rotate(-2deg); }
+  50%     { transform: translateY(6px) rotate(-3deg); }
+}
+@keyframes clau-nod-cozy {
+  0%,100% { transform: translateY(0) rotate(0); }
+  50%     { transform: translateY(-3px) rotate(1deg); }
+}
+@keyframes clau-nod-bored {
+  0%,55%  { transform: translateY(0) rotate(0); }
+  62%     { transform: translateY(5px) rotate(-2deg); }
+  100%    { transform: translateY(0) rotate(0); }
+}
+/* Melancholy: a resigned weight — slow droop, long held bottom, slow return.
+   Distinct from clau-nod-sad (acute distress). */
+@keyframes clau-drift-melancholy {
+  0%   { transform: translateY(0)   rotate(0); }
+  25%  { transform: translateY(2px) rotate(-1.5deg); }
+  30%,70% { transform: translateY(2px) rotate(-1.5deg); }
+  100% { transform: translateY(0)   rotate(0); }
+}
+/* Slow tear for melancholy — originates on the face, drifts down, long fade */
+@keyframes clau-slow-tear {
+  0%   { opacity: 0; transform: translateY(0); }
+  15%  { opacity: .85; }
+  70%  { opacity: .6; }
+  100% { opacity: 0; transform: translateY(32px); }
+}
+/* Keep old clau-nod as an alias fallback (used to be generic) */
+@keyframes clau-nod     { 0%,100%{transform:translateY(0) rotate(0)} 50%{transform:translateY(2px) rotate(-1deg)} }
+@keyframes clau-puff    { 0%,100%{transform:scale(1)} 50%{transform:scale(1.06)} }
+/* Dissoc: no hue-rotate/blur (breaks pixel art) — use opacity + drift + saturate */
+@keyframes clau-dissoc  {
+  0%,100% { transform: translate(0,0); opacity: 1; filter: saturate(.75); }
+  50%     { transform: translate(2px,1px); opacity: .72; filter: saturate(.55); }
+}
+/* Smug: asymmetric hold — smirk held for 60% then snap */
+@keyframes clau-smug {
+  0%,10%  { transform: rotate(3deg)  translateY(-1px); }
+  60%     { transform: rotate(3deg)  translateY(-1px); }
+  70%     { transform: rotate(-2deg) translateY(0); }
+  85%     { transform: rotate(-1deg) translateY(0); }
+  100%    { transform: rotate(3deg)  translateY(-1px); }
+}
+/* Tiny drifting "eye" particle for plotting */
+@keyframes clau-eye-drift {
+  0%   { opacity: 0; transform: translate(0,0) scale(.6); }
+  15%  { opacity: .85; }
+  100% { opacity: 0; transform: translate(var(--dx, 14px), var(--dy, -10px)) scale(1); }
+}
+/* Music note on wavy path for vibing */
+@keyframes clau-note-wave {
+  0%   { opacity: 0; transform: translate(0,0) rotate(-6deg); }
+  20%  { opacity: 1; transform: translate(6px,-14px) rotate(4deg); }
+  50%  { transform: translate(-4px,-28px) rotate(-4deg); }
+  80%  { opacity: 1; transform: translate(6px,-42px) rotate(6deg); }
+  100% { opacity: 0; transform: translate(-2px,-56px) rotate(-2deg); }
+}
+/* Cozy warmth ambient loop (distinct from clau-warmth which is a one-shot) */
+@keyframes clau-warmth-loop {
+  0%,100% { opacity: .22; transform: scale(1); }
+  50%     { opacity: .38; transform: scale(1.06); }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* Emotion particles */
+@keyframes clau-heart   { 0%{opacity:0; transform:translate(0,0) scale(.4)} 20%{opacity:1} 100%{opacity:0; transform:translate(var(--dx,0px),-40px) scale(1)} }
+@keyframes clau-spark   { 0%{opacity:0; transform:scale(.3) rotate(0)} 30%{opacity:1; transform:scale(1.1) rotate(45deg)} 100%{opacity:0; transform:scale(.2) rotate(180deg)} }
+@keyframes clau-drop    { 0%{opacity:0; transform:translateY(-4px)} 20%{opacity:1} 100%{opacity:0; transform:translateY(18px)} }
+@keyframes clau-rain    { 0%{transform:translateY(0); opacity:0} 20%{opacity:1} 100%{transform:translateY(30px); opacity:0} }
+@keyframes clau-float   { 0%{opacity:0; transform:translateY(0) scale(.6)} 30%{opacity:1} 100%{opacity:0; transform:translateY(-28px) scale(1.1)} }
+@keyframes clau-spin    { 0%{transform:rotate(0)} 100%{transform:rotate(360deg)} }
+@keyframes clau-anger   { 0%,100%{transform:scale(1); opacity:.9} 50%{transform:scale(1.15); opacity:1} }
+@keyframes clau-flicker { 0%,100%{opacity:1} 50%{opacity:.3} }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
-}
+/* Command action animations */
+@keyframes clau-bowl-in   { 0%{transform:translateY(-120%); opacity:0} 40%{opacity:1} 70%{transform:translateY(0)} 82%{transform:translateY(-5px)} 100%{transform:translateY(0); opacity:1} }
+@keyframes clau-bowl-out  { 0%{opacity:1; transform:translateY(0)} 100%{opacity:0; transform:translateY(8px) scale(.92)} }
+@keyframes clau-food-rise { 0%{opacity:0; transform:translateY(0) scale(.5)} 25%{opacity:1; transform:translateY(-20px) scale(1)} 100%{opacity:0; transform:translateY(-80px) scale(.7)} }
+@keyframes clau-nom-in    { 0%{opacity:0; transform:scale(.7)} 100%{opacity:1; transform:scale(1)} }
+@keyframes clau-satisfy   { 0%{opacity:0; transform:scale(.2) rotate(0)} 40%{opacity:1; transform:scale(1.2) rotate(60deg)} 100%{opacity:0; transform:scale(.5) rotate(180deg)} }
+@keyframes clau-chomp     { 0%,100%{transform:scale(1)} 30%{transform:scale(1.08) translateX(-4px)} 60%{transform:scale(.95) translateX(4px)} }
+@keyframes clau-ball-drop  { 0%{transform:translateY(-160px); opacity:0} 30%{opacity:1} 70%{transform:translateY(0)} 85%{transform:translateY(-12px)} 100%{transform:translateY(0)} }
+@keyframes clau-ball-hop   { 0%{transform:translateY(0)} 15%{transform:translateY(-50px)} 30%{transform:translateY(0)} 45%{transform:translateY(-32px)} 60%{transform:translateY(0)} 75%{transform:translateY(-14px)} 90%{transform:translateY(0)} 100%{transform:translateY(0)} }
+@keyframes clau-ball-squash { 0%{transform:scale(1,1)} 15%{transform:scale(.85,1.15)} 28%{transform:scale(.9,1.1)} 30%{transform:scale(1.3,.7)} 33%{transform:scale(1,1)} 45%{transform:scale(.88,1.12)} 58%{transform:scale(.92,1.08)} 60%{transform:scale(1.2,.8)} 63%{transform:scale(1,1)} 75%{transform:scale(.92,1.08)} 88%{transform:scale(.95,1.05)} 90%{transform:scale(1.1,.9)} 93%{transform:scale(1,1)} 100%{transform:scale(1,1)} }
+@keyframes clau-play-dust  { 0%{transform:translate(0,0) scale(.6); opacity:.8} 100%{transform:translate(var(--dx,10px),var(--dy,-8px)) scale(1.2); opacity:0} }
+@keyframes clau-play-bang  { 0%{transform:scale(0); opacity:0} 20%{transform:scale(1.3); opacity:1} 60%{transform:scale(1); opacity:1} 100%{transform:scale(.6); opacity:0} }
+@keyframes clau-play-text  { 0%{opacity:0; transform:translateY(0) scale(.5)} 20%{opacity:1; transform:translateY(-4px) scale(1.05)} 50%{opacity:1; transform:translateY(-14px) scale(1)} 100%{opacity:0; transform:translateY(-32px) scale(.9)} }
+@keyframes clau-play-pop   { 0%{transform:scale(0) rotate(0); opacity:0} 25%{transform:scale(1.2) rotate(30deg); opacity:1} 70%{transform:scale(1) rotate(60deg); opacity:1} 100%{transform:scale(.3) rotate(120deg); opacity:0} }
+@keyframes clau-pat       { 0%{transform:translateY(-50%) rotate(-10deg)} 50%{transform:translateY(0%) rotate(5deg)} 100%{transform:translateY(-50%) rotate(-10deg)} }
+@keyframes clau-pat-approach { 0%{transform:translateY(-120%) rotate(-8deg); opacity:0} 40%{opacity:1} 100%{transform:translateY(-30%) rotate(-4deg); opacity:1} }
+@keyframes clau-pat-slow  { 0%{transform:translateY(-30%) rotate(-6deg)} 50%{transform:translateY(0%) rotate(4deg)} 100%{transform:translateY(-30%) rotate(-6deg)} }
+@keyframes clau-pat-fast  { 0%{transform:translateY(-22%) rotate(-5deg)} 50%{transform:translateY(2%) rotate(6deg)} 100%{transform:translateY(-22%) rotate(-5deg)} }
+@keyframes clau-pat-lift  { 0%{transform:translateY(-22%) rotate(-5deg); opacity:1} 100%{transform:translateY(-120%) rotate(-10deg); opacity:0} }
+@keyframes clau-blush-in  { 0%{opacity:0; transform:scale(.6)} 100%{opacity:.55; transform:scale(1)} }
+@keyframes clau-purr      { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-1px,.5px)} 50%{transform:translate(1px,-.5px)} 75%{transform:translate(-.5px,.5px)} }
+@keyframes clau-heart-big { 0%{opacity:0; transform:scale(0)} 30%{opacity:1; transform:scale(1.4)} 60%{opacity:1; transform:scale(1.2)} 100%{opacity:0; transform:scale(.8)} }
+@keyframes clau-warmth    { 0%{opacity:0} 40%{opacity:.3} 100%{opacity:0} }
+@keyframes clau-bubble    { 0%{opacity:0; transform:translateY(0) scale(.5)} 25%{opacity:1} 100%{opacity:0; transform:translateY(-60px) scale(1.3)} }
+@keyframes clau-dust      { 0%{transform:translate(0,0) rotate(0); opacity:1} 100%{transform:translate(var(--dx,20px),var(--dy,-10px)) rotate(360deg); opacity:0} }
+@keyframes clau-leash     { 0%{transform:translateX(-120%)} 100%{transform:translateX(120%)} }
+@keyframes clau-step      { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-4px)} }
+@keyframes clau-alarm     { 0%,100%{transform:rotate(-12deg)} 50%{transform:rotate(12deg)} }
+@keyframes clau-burst     { 0%{transform:scale(0); opacity:1} 100%{transform:scale(3); opacity:0} }
+@keyframes clau-blanket   { 0%{transform:translateY(-100%); opacity:0} 40%{opacity:1} 100%{transform:translateY(0); opacity:1} }
+@keyframes clau-letter    { 0%{opacity:0; transform:translateY(10px)} 30%{opacity:1; transform:translateY(0)} 80%{opacity:1} 100%{opacity:0; transform:translateY(-10px)} }
+@keyframes clau-fade-in   { from{opacity:0} to{opacity:1} }
+@keyframes clau-shake     { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-3px)} 75%{transform:translateX(3px)} }
+
+/* Action body anims — replace mood outer anim while an action is active.
+   All use transform only; inner breath/squash keeps running beneath these. */
+@keyframes clau-body-chew        { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-3px,6px)} 50%{transform:translate(0,2px)} 75%{transform:translate(3px,6px)} }
+@keyframes clau-body-lean-right  { 0%,100%{transform:rotate(0) translateX(0)} 50%{transform:rotate(7deg) translateX(6px)} }
+@keyframes clau-body-lean-up     { 0%,100%{transform:translateY(0) rotate(0)} 50%{transform:translateY(-7px) rotate(-2deg)} }
+@keyframes clau-body-shimmy      { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-4px) rotate(-2deg)} 75%{transform:translateX(4px) rotate(2deg)} }
+@keyframes clau-body-alert       { 0%,100%{transform:translateY(0) rotate(0)} 50%{transform:translateY(-4px) rotate(2deg)} }
+@keyframes clau-body-walk        { 0%,100%{transform:translateY(0) rotate(-2deg)} 25%{transform:translateY(-5px) rotate(0)} 50%{transform:translateY(0) rotate(2deg)} 75%{transform:translateY(-5px) rotate(0)} }
+@keyframes clau-body-startle     { 0%,100%{transform:translateY(0)} 40%{transform:translateY(-6px) scaleY(1.1)} 70%{transform:translateY(0)} }
+@keyframes clau-body-listen      { 0%,100%{transform:rotate(0)} 50%{transform:rotate(-2deg) translateY(-1px)} }
