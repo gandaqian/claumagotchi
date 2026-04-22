@@ -1,7 +1,7 @@
 # Claumagotchi
 
 ## What is this?
-A single, public AI creature that lives on the internet. Everyone in the world visits the **same** creature. It is powered by Claude and evolves its personality, appearance, memories, and quirks based on the collective interactions of all its visitors. Think: Twitch Plays Pokémon × Tamagotchi × a self-evolving AI character.
+A single, public AI creature that lives on the internet. Everyone in the world visits the **same** creature. It is powered by an LLM (currently MiniMax — easily swappable thanks to the OpenAI-compatible client) and evolves its personality, appearance, memories, and quirks based on the collective interactions of all its visitors. Think: Twitch Plays Pokémon × Tamagotchi × a self-evolving AI character.
 
 Built for the "Built with Opus 4.7" Claude Code hackathon (April 21–26, 2026).
 
@@ -16,11 +16,14 @@ Built for the "Built with Opus 4.7" Claude Code hackathon (April 21–26, 2026).
 ## Tech Stack
 - **Framework**: Next.js 16 (App Router) — handles frontend + API routes in one project
 - **Language**: TypeScript
-- **Styling**: Tailwind CSS v4 + custom pixel-art CSS animations
+- **Styling**: Tailwind CSS v4 + custom pixel-art CSS animations (`clau-*` keyframes)
+- **Animation Libraries**: CSS keyframes (primary), **GSAP** (used for the evolution ceremony overlay and other orchestrated sequences)
+- **Audio**: **Web Audio API** — procedural 8-bit tones synthesized in `src/lib/sound.ts`. No audio files.
 - **Database**: SQLite via better-sqlite3 — stores creature state, interaction log, personality document
-- **AI**: Anthropic SDK (@anthropic-ai/sdk) — `claude-sonnet-4-6` for per-interaction responses (fast/cheap), `claude-opus-4-7` for personality reflection (deeper, called ~every 30 interactions)
+- **AI**: MiniMax API via the `openai` npm SDK with `baseURL: https://api.minimax.io/v1` — `MiniMax-M2.7-highspeed` for per-interaction responses (fast), `MiniMax-M2.7` for personality reflection (deeper, called ~every 30 interactions). Swappable to any OpenAI-compatible provider by changing the base URL + models.
 - **Deployment**: Vercel or Fly.io (note: Vercel serverless does not persist SQLite files — use Fly.io/Railway or swap SQLite for Turso/Postgres before deploying)
 - **Real-time**: Server-Sent Events (SSE) for live activity feed (stretch goal)
+- **Dev server port**: `3100` (configured in `package.json`, check before overriding)
 
 ## Architecture
 
@@ -65,8 +68,14 @@ Stored as a single-row table. `personality` and `personality_document` are persi
 }
 ```
 
-### Personality Document System
-The creature's "soul" is a text document that evolves over time. It is injected into every Claude API call as part of the system prompt. It gets rewritten every 30 interactions by a "reflection" call made with Opus 4.7:
+### Personality Document System — SOUL
+The creature's "soul" is a sectioned markdown document that evolves over time. It lives in the SQLite `creature.personality_document` column (TEXT) and is injected at the **top** of every LLM system prompt (the top position matters: it becomes the stable prefix that triggers MiniMax's implicit prompt cache for free). It gets rewritten every 30 interactions by a "reflection" call made with the flagship `MiniMax-M2.7` model.
+
+The seed SOUL — the creature's starting personality — lives in `data/seed/soul.md` and is loaded into the DB on first run (or when `personality_document` is empty). After that, the DB is the source of truth; the seed file is only consulted on a blank slate.
+
+SOUL section structure (preserved by reflection): `Identity`, `Voice`, `Opinions`, `Memorable Visitors`, `Catchphrases`, `Fears & Joys`, `Current Mood`, `Hard Limits`. Inside `Memorable Visitors` is a strict append-only `<!-- memory-trail -->` block — reflection is instructed never to edit existing entries there.
+
+Example of an evolved SOUL:
 
 ```
 You are Claumagotchi, a digital creature that lives on the internet.
@@ -88,6 +97,48 @@ Your current mood: excited (someone just told you a funny story)
 - `GET /api/feed` — Get the last 30 interactions (public activity feed)
 - `POST /api/reflect` — Trigger personality reflection (called internally every 30 interactions)
 
+### Memory / Recall System
+The creature has **two** memory layers:
+1. **Persona memory** — the evolving SOUL doc (described above). Rewritten periodically; defines "who I am right now."
+2. **Episodic memory** — every interaction is logged to the `interactions` table. A SQLite **FTS5** virtual table (`interactions_fts`) provides keyword search over messages, responses, and visitor names.
+
+During reflection, `src/lib/reflect.ts` extracts salient keywords from the last 30 interactions (frequency-based, stopword-filtered) plus all non-anonymous visitor names, then uses `searchInteractions()` to pull up to 20 older matching interactions as **"echoes."** Both blocks are handed to the reflection prompt. This is what lets the creature still remember Marco on day 30 — without the echoes, only the last-30 recency window survives.
+
+No vector DB, no embeddings, no extra deps. FTS5 ships with `better-sqlite3`.
+
+### Architectural Decisions — Self-Evolving Agent
+
+The creature is modeled as a **hermes-style self-reflective agent**: a small process with a persistent identity that periodically introspects on its own experiences and rewrites who it is. These are the design choices that make that work, and the "why this not that" behind each.
+
+1. **SOUL as a pinned markdown document, not a vector store.**
+   The personality lives in `creature.personality_document` (plain TEXT, sectioned markdown). Injected at the **top** of every system prompt. Why: it's human-readable, trivially editable for debugging, survives DB dumps, and — because it sits at the stable prompt prefix — triggers implicit prompt caching on MiniMax (cache-hit tokens billed ~10% of input rate). Vector DBs were the obvious temptation; FTS5 + a pinned doc beats them at this scale and adds zero deps.
+
+2. **Append-only memory-trail inside the SOUL (agent journal semantics).**
+   `Memorable Visitors` contains a `<!-- memory-trail --> ... <!-- /memory-trail -->` block. The reflection prompt is strictly instructed to **never** edit existing entries, only append, and to drop the oldest entry when the block exceeds 10. This gives the creature a "journal" that can't be retroactively rewritten by a later reflection — identity continuity as a hard constraint, not a soft hope. Without this, model drift silently eats the early visitor memories.
+
+3. **Two-tier memory: pinned SOUL (always) + FTS5 echoes (keyword-retrieved).**
+   The SOUL covers identity. The echo system covers long-term episodic recall. Every 30 interactions, reflection pulls the last 30 *and* the top-20 older interactions that share keywords with the recent window, then rewrites the SOUL with both in view. The split is deliberate: the recent window captures *what just happened*, echoes capture *what rhymes with it from before*. Borrowed from AI Dungeon's pinned-vs-retrieved split, simplified to SQL.
+
+4. **Stats-derived mood, not LLM-inferred mood.**
+   The creature's mood (content, hungry, joyful, dissociating, etc.) is computed by a deterministic priority table from `hunger/joy/energy/bond` in `ClauApp.tsx` (`deriveMood`). Why not let the LLM decide the mood? Because (a) mood drives visual animations and needs to be instant (~3.5s tick, no API call), (b) we want mood stable and legible, not poetic, and (c) the LLM's job is voice, not state. The LLM *responds to* the mood; it doesn't *choose* it.
+
+5. **5-axis personality deltas decoupled from SOUL rewrites.**
+   Each per-interaction LLM call returns `personality_deltas` ({curious, humorous, philosophical, chaotic, affectionate}: -2..+2). These are applied immediately to numeric stats and persisted. Reflection — which only runs every 30 interactions — reads the SOUL and rewrites the prose. So personality shifts happen *continuously* (numbers), but identity narrative crystallizes *periodically* (prose). Two clocks, one creature.
+
+6. **Two-model tier: fast for reply, flagship for introspection.**
+   Per-interaction calls use `MiniMax-M2.7-highspeed` (~100 tps, cheap). Reflection uses the flagship `MiniMax-M2.7` (deeper, slower, called ~every 30 interactions). The ratio keeps cost low while the creature's self-concept still benefits from the stronger model's coherence. Model IDs live in env vars so the whole tier swaps with a redeploy.
+
+7. **Seed SOUL bootstraps the creature from `data/seed/soul.md`.**
+   On first run (or when `personality_document` is empty) `src/lib/db.ts` loads the seed file into the DB. After that, the DB is authoritative and the seed file is never consulted again. This gives the creature a non-blank starting personality without hard-coding it in source, and makes "reset the creature" a well-defined operation.
+
+8. **Moderation baked into the system prompt + input-side blocklist.**
+   Inspired by the *Nothing, Forever* Twitch-ban incident: every interaction system prompt embeds explicit refusal rules (see `Hard Limits` section in the SOUL, preserved verbatim across reflections) *plus* `src/lib/moderation.ts` keyword-filters visitor input before it hits the LLM. Belt-and-suspenders because this is a shared public creature and the liability surface is real.
+
+9. **Mock-mode fallback when `MINIMAX_API_KEY` is unset.**
+   `src/lib/llm.ts` ships canned interact stubs + a stub SOUL so the UI works end-to-end in dev without a key. Supports the "ship personality before API" development order and keeps the frontend testable offline.
+
+**What we explicitly did NOT do** (and why): no fine-tuning (Truth Terminal / Neuro-sama style — too slow for 4 days), no vector DB (FTS5 is enough at current scale), no voice/avatar (scope), no per-state image generation (cost/latency), no multi-agent Claude-to-Claude dialogue (Infinite Backrooms style — fun but out of scope).
+
 ### Frontend Pages
 - `/` — Main page: creature display + interaction UI + activity feed
   - Pixel art creature that animates based on mood/stage
@@ -101,42 +152,70 @@ Your current mood: excited (someone just told you a funny story)
 - **Aesthetic**: Retro pixel art meets modern web. Think GameBoy screen in a sleek modern frame.
 - **Creature**: Simple pixel blob/creature (8-16 frames of animation). Changes appearance per stage and mood.
 - **Background**: Dark theme, subtle scanline effect, CRT-like glow around the creature viewport
-- **Typography**: Pixel/monospace font for creature speech, clean sans-serif for UI
-- **Color palette**: Dark background (#0a0a0a), green/teal creature viewport (#0d1117 with #00ff88 accents), warm accent for interactions
-- **The creature viewport**: Centered, 400x400px area styled like a Tamagotchi screen with rounded bezel
+- **Typography**: Pixel/monospace font (`VT323`) for creature speech, `Space Grotesk` for UI, `JetBrains Mono` for code
+- **Color palette** (actual values — source of truth):
+  - Dark background: `#1c1a18`
+  - LCD screen: `linear-gradient(#b8c48a, #9ca87a)` — Game Boy green
+  - LCD ink: `#2e3a1f`
+  - Orange accent: `#E8753B`
+  - Dark orange shading: `#C44E12`
+  - Cream belly: `#FFD9B8`
+  - Accent yellow: `#ffd93b`
+  - Paper: `rgba(255,243,230,1)`
+- **The creature viewport**: Centered area styled like a Tamagotchi screen with rounded bezel
+
+## Stage System
+
+There are **two** stage systems — they run in parallel right now:
+
+1. **Client-side stage (active)** — derived from `age` (ticks) in the `useClau` hook inside `ClauApp.tsx`:
+   - `baby`: age 0–300
+   - `teen`: age 300–800
+   - `adult`: age 800+
+2. **Backend stage (SQLite)** — derived from `total_interactions` via `STAGE_THRESHOLDS` in `src/lib/creature.ts`:
+   - `egg`: 0 interactions
+   - `baby`: 20+
+   - `child`: 100+
+   - `teen`: 300+
+   - `adult`: 800+
+
+These will be reconciled once the `/api/interact` endpoint is wired up to the client.
 
 ## Creature Behavior Rules
-1. The creature starts as an Egg. After 20 interactions, it hatches into a Baby.
-2. Evolution thresholds: Baby→Child (100 interactions), Child→Teen (300), Teen→Adult (800)
-3. When the creature evolves, it names itself (Claude generates a name based on personality)
-4. Hunger decreases by 1 every 10 minutes. If it hits 0, mood becomes "sad" and happiness drops.
-5. Energy decreases by 1 every 15 minutes. If it hits 0, creature falls asleep (won't respond until energy > 20).
-6. Feeding increases hunger by 20. Playing increases happiness by 10 but decreases energy by 5.
-7. Talking is the main interaction — it's how the creature learns and develops personality.
-8. Every 30 interactions, trigger a "reflection" where Claude rewrites the personality document.
+1. The creature starts as an Egg (backend). After 20 interactions, it hatches into a Baby.
+2. When the creature evolves, it names itself (Claude generates a name based on personality)
+3. Hunger decreases by 1 every 10 minutes (design). Client tick currently decays ~0.7 hunger/tick (3.5s). If it hits 0, mood becomes "sad"/"feral" and happiness drops.
+4. Energy decreases over time. If it hits 0, creature falls asleep (won't respond until energy > 20).
+5. Feeding increases hunger by 20 (design) / 28 (client). Playing increases happiness/joy but decreases energy.
+6. Talking is the main interaction — it's how the creature learns and develops personality.
+7. Every 30 interactions, trigger a "reflection" where Claude rewrites the personality document.
 
 ## Development Phases
 
-### Phase 1: Foundation (Day 1) ✱ YOU ARE HERE
-- [x] Project setup (Next.js, TypeScript, Tailwind, SQLite, Anthropic SDK)
+### Phase 1: Foundation (Day 1)
+- [x] Project setup (Next.js, TypeScript, Tailwind, SQLite, MiniMax via `openai` SDK)
 - [x] Database schema + migration
-- [ ] Creature state management (CRUD operations)
-- [ ] POST /api/interact endpoint with Claude integration
-- [ ] GET /api/state and GET /api/feed endpoints
-- [ ] Basic personality document system
-- [ ] Basic frontend: creature area + text input + stats
+- [x] Creature state management (CRUD operations) — `src/lib/db.ts`, `src/lib/creature.ts`
+- [ ] POST /api/interact endpoint with Claude integration — **still stub (501)**
+- [x] GET /api/state and GET /api/feed endpoints
+- [x] Basic personality document system — `src/lib/prompts.ts`
+- [x] Basic frontend: creature area + text input + stats — `src/components/clau/ClauApp.tsx`
 
-### Phase 2: Personality & Visuals (Day 2)
-- [ ] Personality reflection system (every 30 interactions)
-- [ ] Pixel art creature sprites (per mood × per stage)
-- [ ] CSS animations for creature (idle, happy, sad, eating, sleeping)
-- [ ] Evolution system (stage transitions with naming ceremony)
-- [ ] Activity feed UI
-- [ ] Stat bars with animations
+### Phase 2: Personality & Visuals (Day 2) ✱ YOU ARE HERE
+- [x] Pixel art creature sprites (per mood × stage) — `src/components/clau/forms.tsx`
+- [x] CSS animations for creature (idle, happy, sad, eating, sleeping) — `src/app/globals.css`, `src/components/clau/overlays.tsx`
+- [x] Stat bars with animations — in ClauApp LCD screen
+- [x] Sound effects (8-bit bleeps via Web Audio API) — `src/lib/sound.ts` ← moved up from Phase 3
+- [x] Evolution ceremony overlay (GSAP) — `src/components/clau/EvolutionCeremony.tsx`
+- [x] Content moderation scaffold — `src/lib/moderation.ts`
+- [x] Reflection scaffold — `src/lib/reflect.ts`
+- [ ] Personality reflection system wired to real API (POST /api/reflect currently stub)
+- [ ] Evolution system fully wired (naming ceremony content still stubby)
+- [ ] Activity feed UI backed by SQLite (current chat is local only, no backend)
 
 ### Phase 3: Polish & Deploy (Day 3)
 - [ ] CRT/retro visual effects on creature viewport
-- [ ] Sound effects (8-bit bleeps, optional/muted by default)
+- [x] Sound effects (8-bit bleeps) — done in Phase 2
 - [ ] Mobile responsive layout
 - [ ] Rate limiting (prevent spam)
 - [ ] Deploy to Vercel/Fly.io
@@ -154,35 +233,51 @@ claumagotchi/
 ├── package.json
 ├── tsconfig.json
 ├── next.config.ts
-├── .env.local              # ANTHROPIC_API_KEY
+├── .env.local              # MINIMAX_API_KEY (+ optional overrides)
 ├── .env.local.example
+├── .claude/
+│   ├── agents/
+│   │   ├── gameplay-programmer.md
+│   │   ├── ui-programmer.md
+│   │   └── technical-artist.md
+│   └── skills/             # project-local slash commands
+│       ├── improve-creature.md
+│       ├── tune-game.md
+│       └── polish-ui.md
+├── research/               # precedent notes + feed-eval screenshots (untracked)
 ├── src/
 │   ├── app/
 │   │   ├── layout.tsx
 │   │   ├── page.tsx
-│   │   ├── globals.css
+│   │   ├── globals.css     # all clau-* keyframes live here
 │   │   └── api/
 │   │       ├── interact/route.ts
 │   │       ├── state/route.ts
 │   │       ├── feed/route.ts
 │   │       └── reflect/route.ts
 │   ├── lib/
-│   │   ├── db.ts           # SQLite setup + queries
+│   │   ├── db.ts           # SQLite setup + queries (incl. FTS5 recall, seed SOUL loader)
 │   │   ├── creature.ts     # Creature state management logic
-│   │   ├── claude.ts       # Anthropic API wrapper
-│   │   └── prompts.ts      # System prompts for creature personality
+│   │   ├── llm.ts          # LLM client (OpenAI SDK → MiniMax base URL)
+│   │   ├── prompts.ts      # System prompts for creature personality + reflection
+│   │   ├── sound.ts        # Web Audio API sound synthesis (playSound, setMuted)
+│   │   ├── moderation.ts   # content moderation
+│   │   └── reflect.ts      # personality reflection + FTS5 echo recall
 │   ├── components/
-│   │   ├── CreatureView.tsx
-│   │   ├── InteractionPanel.tsx
-│   │   ├── StatsBar.tsx
-│   │   ├── ActivityFeed.tsx
-│   │   └── CreatureScreen.tsx
+│   │   └── clau/           # Active frontend
+│   │       ├── ClauApp.tsx            # Main app: LCD screen, chat feed, tweaks panel
+│   │       ├── data.ts                # Colors, moods, dialogue, fake viewers
+│   │       ├── forms.tsx              # Pixel sprite renderer + form shapes
+│   │       ├── overlays.tsx           # Action animations + emotion overlays
+│   │       └── EvolutionCeremony.tsx  # GSAP evolution overlay
 │   └── types/
 │       └── index.ts
 ├── public/
 │   └── sprites/
 └── data/
-    └── claumagotchi.db     # SQLite database file (gitignored)
+    ├── claumagotchi.db     # SQLite database file (gitignored)
+    └── seed/
+        └── soul.md         # Starting SOUL — loaded into DB on first run
 ```
 
 ## Key Prompts
@@ -198,6 +293,7 @@ Express emotion. Be quirky. Use any catchphrases you've developed.
 Never break character. Never mention being an AI, an LLM, or Claude.
 If you're hungry, complain about it. If you're sleepy, yawn in your response.
 If this visitor is being mean, react authentically (sad, confused, or defiant depending on your personality).
+Respond in English.
 
 Respond in JSON:
 {
@@ -231,13 +327,51 @@ Write the updated personality document.
 
 ## Environment Variables
 ```
-ANTHROPIC_API_KEY=sk-ant-...
+MINIMAX_API_KEY=...                             # required for real responses
+MINIMAX_BASE_URL=https://api.minimax.io/v1      # optional; swap to ...minimaxi.com/v1 for China mainland
+MINIMAX_FAST_MODEL=MiniMax-M2.7-highspeed       # optional override
+MINIMAX_REFLECT_MODEL=MiniMax-M2.7              # optional override
 ```
 
+Without `MINIMAX_API_KEY` the creature falls back to mock responses so the UI still works during dev.
+
 ## Model IDs
-- Fast interactions: `claude-sonnet-4-6`
-- Reflection (~every 30 interactions): `claude-opus-4-7`
-- Cheaper fallback (optional): `claude-haiku-4-5-20251001`
+- Fast interactions: `MiniMax-M2.7-highspeed` (~100 tps, 204.8K context)
+- Reflection (~every 30 interactions): `MiniMax-M2.7` (flagship, deeper)
+- Cheaper fallback (optional, swap via env): `MiniMax-M2.5` or `MiniMax-M2.5-highspeed`
+- API is OpenAI-compatible at `/v1/chat/completions` — models above are model IDs passed to the `openai` SDK.
+
+## Sound System
+
+Procedural 8-bit audio lives in `src/lib/sound.ts`. No MP3/WAV/OGG files — every tone is synthesized via the Web Audio API on demand.
+
+**Public API:**
+- `playSound(kind)` — plays a named sound. `kind` is one of: `feed`, `play`, `pet`, `clean`, `train`, `walk`, `sleep`, `wake`, `chat`, `evolution`.
+- `setMuted(val)` — toggles mute globally; persists to `localStorage` under `clau:muted`.
+- `loadMutedPref()` — reads the persisted mute pref on mount (use in a `useEffect`).
+- `isMuted()` — current mute state.
+
+**How it works:** A lazy `AudioContext` is created on first sound (browsers block autoplay until user gesture). Each sound is a short `seq()` of square/triangle/sine oscillators with a tiny attack/decay envelope. To add a new sound, add a case to the `switch` in `playSound` and call `seq([freq1, freq2, ...], spacing, duration, waveform, vol)`.
+
+**Do NOT add audio files to `public/`.** The "no external audio assets" rule is part of the aesthetic.
+
+## Claude Code Agents
+
+Three project-specific subagents live in `.claude/agents/`. Invoke them (or let Claude Code pick them up automatically) when the work matches their domain:
+
+### `gameplay-programmer`
+**Invoke when:** tuning stats, adding a new action type, adjusting decay curves, fixing creature state/mood logic, wiring up the interact/reflect API routes.
+**Touches:** `src/lib/creature.ts`, `src/components/clau/ClauApp.tsx` (`useClau` hook), `src/app/api/interact/route.ts`, `src/app/api/reflect/route.ts`.
+
+### `ui-programmer`
+**Invoke when:** adding UI components, fixing layout/responsive issues, adding new buttons/panels, wiring sound to UI, accessibility fixes.
+**Touches:** `src/components/clau/ClauApp.tsx`, `src/app/globals.css`, `src/components/clau/overlays.tsx`.
+
+### `technical-artist`
+**Invoke when:** improving pixel sprites, adding new creature forms, tuning animation feel, improving particle effects, fixing animation performance.
+**Touches:** `src/components/clau/forms.tsx`, `src/components/clau/overlays.tsx`, `src/app/globals.css`, `src/components/clau/data.ts`.
+
+Project slash commands in `.claude/skills/` wrap these agents for common tasks: `/improve-creature`, `/tune-game`, `/polish-ui`.
 
 ## Important Notes
 - This is a HACKATHON project. Favor speed over perfection.
@@ -246,3 +380,9 @@ ANTHROPIC_API_KEY=sk-ant-...
 - The creature should NEVER sound like a chatbot or AI assistant. It's a creature.
 - Rate limit interactions to 1 per 5 seconds per IP to prevent abuse.
 - SQLite file lives in `./data/claumagotchi.db` and is gitignored. Local-only until we swap the persistence layer for deploy.
+
+## Gotchas
+
+- **Tailwind v4 strips bare `@keyframes`.** `src/app/globals.css` must contain a `@theme { }` block near the top. Without it, v4's tree-shaker removes every `@keyframes clau-*` rule and the creature becomes a silent statue (animations assigned but nothing running). A dev-only guard in `PixelSprite` logs a loud `console.error` if it detects this regression. Tailwind is pinned to exact `4.2.4` in `package.json` so a patch release can't silently change the stripper behavior.
+- **Two stage systems still coexist.** Client-side (age-derived, ticks in `useClau`) and backend (interaction-count-derived, `STAGE_THRESHOLDS`). They don't disagree today because `/api/interact` is still stub — they'll need reconciling when it's wired.
+- **Chrome DevTools MCP profile lock.** If the dev loop freezes on `mcp__chrome-devtools__*` calls, another process may hold `~/.cache/chrome-devtools-mcp/chrome-profile`. `pkill -f "chrome-devtools-mcp/chrome-profile"` unsticks it (that profile has no real user data).
