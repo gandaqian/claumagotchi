@@ -1,4 +1,4 @@
-import type { Creature, Mood, MoodShift, Stage } from "@/types";
+import type { Creature, Mood, MoodShift, PersonalityTraits, Stage } from "@/types";
 
 export const STAGE_THRESHOLDS: Record<Stage, number> = {
   egg: 0,
@@ -40,4 +40,30 @@ export function isAsleep(c: Creature): boolean {
 
 export function shouldReflect(totalInteractions: number): boolean {
   return totalInteractions > 0 && totalInteractions % 30 === 0;
+}
+
+const TRAIT_KEYS: (keyof PersonalityTraits)[] = [
+  "curious",
+  "humorous",
+  "philosophical",
+  "chaotic",
+  "affectionate",
+];
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+export function applyPersonalityDeltas(
+  current: PersonalityTraits,
+  delta: Partial<PersonalityTraits>,
+): PersonalityTraits {
+  const out = { ...current };
+  for (const k of TRAIT_KEYS) {
+    const d = delta[k];
+    if (typeof d === "number" && Number.isFinite(d)) {
+      out[k] = clamp(current[k] + d, 0, 100);
+    }
+  }
+  return out;
 }

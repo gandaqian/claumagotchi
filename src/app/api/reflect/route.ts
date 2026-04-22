@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
+import { reflectInternal } from "@/lib/reflect";
 
-// TODO: implement personality reflection
-// - load creature + last 30 interactions
-// - call Claude via MODELS.reflection with buildReflectionPrompt
-// - write result back to creature.personality_document
+export const dynamic = "force-dynamic";
+
 export async function POST() {
-  return NextResponse.json(
-    { error: "not_implemented" },
-    { status: 501 },
-  );
+  try {
+    const personality_document = await reflectInternal();
+    return NextResponse.json({ ok: true, personality_document });
+  } catch (err) {
+    console.error("[reflect] failed:", err);
+    return NextResponse.json({ ok: false, error: "reflection_failed" }, { status: 500 });
+  }
 }
