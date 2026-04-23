@@ -820,15 +820,58 @@ const styles: Record<string, CSSProperties> = {
   },
   statsRow: {
     position: "absolute",
-    bottom: 14,
+    bottom: 12,
     left: 16,
     right: 16,
     display: "flex",
-    justifyContent: "space-between",
-    fontFamily: "'VT323',monospace",
-    fontSize: 16,
+    gap: 10,
+    alignItems: "stretch",
+  },
+  statCard: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: 3,
+    padding: "3px 5px",
+    borderRadius: 3,
+  },
+  statHead: {
+    display: "flex",
+    alignItems: "center",
+    gap: 5,
     color: CLAU.lcdInk,
-    opacity: 0.75,
+    fontFamily: "'VT323',monospace",
+    fontSize: 15,
+    lineHeight: 1,
+    letterSpacing: ".1em",
+  },
+  statIcon: {
+    display: "inline-flex",
+    width: 11,
+    height: 11,
+  },
+  statLabel: { flex: 1 },
+  statValue: {
+    fontVariantNumeric: "tabular-nums",
+    opacity: 0.78,
+  },
+  statBar: {
+    display: "grid",
+    gridTemplateColumns: "repeat(10, 1fr)",
+    gap: 2,
+    padding: 1,
+    border: `1.5px solid ${CLAU.lcdInk}`,
+    background: "rgba(46,58,31,.08)",
+    borderRadius: 2,
+    height: 9,
+    boxSizing: "border-box",
+  },
+  statSeg: { boxSizing: "border-box" },
+  statSegFilled: { background: CLAU.lcdInk },
+  statSegEmpty: {
+    border: "1px dashed rgba(46,58,31,.35)",
+    background: "transparent",
   },
   bottomBar: {
     display: "flex",
@@ -908,6 +951,127 @@ const styles: Record<string, CSSProperties> = {
     fontFamily: "'Space Grotesk',sans-serif",
   },
 };
+
+// ── Vitals HUD — pixel icons + segmented bars, bottom of LCD ───
+
+function IconHunger({ size = 11 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" fill={CLAU.lcdInk}>
+      <rect x="3" y="0" width="2" height="1" />
+      <rect x="2" y="1" width="4" height="1" />
+      <rect x="1" y="2" width="6" height="2" />
+      <rect x="2" y="4" width="4" height="1" />
+      <rect x="3" y="5" width="2" height="2" />
+      <rect x="2" y="7" width="3" height="1" />
+    </svg>
+  );
+}
+
+function IconEnergy({ size = 11 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" fill={CLAU.lcdInk}>
+      <rect x="4" y="0" width="2" height="1" />
+      <rect x="3" y="1" width="2" height="1" />
+      <rect x="2" y="2" width="2" height="1" />
+      <rect x="1" y="3" width="5" height="1" />
+      <rect x="4" y="4" width="2" height="1" />
+      <rect x="3" y="5" width="2" height="1" />
+      <rect x="2" y="6" width="2" height="1" />
+      <rect x="1" y="7" width="2" height="1" />
+    </svg>
+  );
+}
+
+function IconJoy({ size = 11 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" fill={CLAU.lcdInk}>
+      <rect x="2" y="0" width="4" height="1" />
+      <rect x="1" y="1" width="6" height="1" />
+      <rect x="0" y="2" width="8" height="1" />
+      <rect x="0" y="3" width="2" height="1" />
+      <rect x="3" y="3" width="2" height="1" />
+      <rect x="6" y="3" width="2" height="1" />
+      <rect x="0" y="4" width="8" height="1" />
+      <rect x="0" y="5" width="1" height="1" />
+      <rect x="2" y="5" width="4" height="1" />
+      <rect x="7" y="5" width="1" height="1" />
+      <rect x="1" y="6" width="1" height="1" />
+      <rect x="6" y="6" width="1" height="1" />
+      <rect x="2" y="7" width="4" height="1" />
+    </svg>
+  );
+}
+
+function IconBond({ size = 11 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" fill={CLAU.lcdInk}>
+      <rect x="1" y="0" width="2" height="1" />
+      <rect x="5" y="0" width="2" height="1" />
+      <rect x="0" y="1" width="8" height="3" />
+      <rect x="1" y="4" width="6" height="1" />
+      <rect x="2" y="5" width="4" height="1" />
+      <rect x="3" y="6" width="2" height="1" />
+    </svg>
+  );
+}
+
+const VITALS: {
+  key: keyof Stats;
+  label: string;
+  Icon: React.FC<{ size?: number }>;
+}[] = [
+  { key: "hunger", label: "HUN", Icon: IconHunger },
+  { key: "energy", label: "NRG", Icon: IconEnergy },
+  { key: "joy",    label: "JOY", Icon: IconJoy },
+  { key: "bond",   label: "BND", Icon: IconBond },
+];
+
+function VitalsHUD({ stats }: { stats: Stats }) {
+  return (
+    <div style={styles.statsRow}>
+      {VITALS.map(({ key, label, Icon }) => {
+        const v = Math.max(0, Math.min(100, Math.round(stats[key])));
+        const filled = Math.round(v / 10);
+        const critical = v < 20;
+        return (
+          <div
+            key={key}
+            style={{
+              ...styles.statCard,
+              animation: critical
+                ? "clau-vitals-flash 0.9s steps(2) infinite"
+                : undefined,
+            }}
+          >
+            <div style={styles.statHead}>
+              <span style={styles.statIcon}><Icon size={11} /></span>
+              <span style={styles.statLabel}>{label}</span>
+              <span style={styles.statValue}>{String(v).padStart(2, "0")}</span>
+            </div>
+            <div style={styles.statBar}>
+              {Array.from({ length: 10 }).map((_, i) => {
+                const isFilled = i < filled;
+                const isTip = i === filled - 1 && filled > 0 && filled < 10;
+                return (
+                  <span
+                    key={i}
+                    style={{
+                      ...styles.statSeg,
+                      ...(isFilled ? styles.statSegFilled : styles.statSegEmpty),
+                      ...(isTip
+                        ? { animation: "clau-vitals-tip 0.85s steps(2) infinite" }
+                        : null),
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 // ── Main app ───────────────────────────────────────────────────
 
@@ -1904,24 +2068,7 @@ function Inner() {
               />
             )}
 
-            <div style={styles.statsRow}>
-              {([
-                ["HUN", clau.stats.hunger],
-                ["JOY", clau.stats.joy],
-                ["NRG", clau.stats.energy],
-                ["BND", clau.stats.bond],
-              ] as const).map(([label, raw]) => {
-                const v = Math.max(0, Math.min(100, Math.round(raw)));
-                return (
-                  <span
-                    key={label}
-                    style={v < 20 ? { color: "#C44E12", fontWeight: 700 } : undefined}
-                  >
-                    {label} {v}
-                  </span>
-                );
-              })}
-            </div>
+            <VitalsHUD stats={clau.stats} />
           </div>
         </div>
 

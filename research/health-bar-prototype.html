@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claumagotchi · Vitals Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #1c1a18;
+  --shell: #E8753B;
+  --shell-shade: #C44E12;
+  --shell-highlight: #f5a06b;
+  --lcd-top: #b8c48a;
+  --lcd-bottom: #9ca87a;
+  --ink: #2e3a1f;
+  --ink-faint: rgba(46, 58, 31, 0.28);
+  --ink-ghost: rgba(46, 58, 31, 0.10);
+  --cream: #FFD9B8;
+  --yellow: #ffd93b;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  min-height: 100vh;
+  font-family: 'VT323', monospace;
+  background: var(--bg);
+  color: var(--cream);
+  overflow-x: hidden;
+}
+
+body {
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0, transparent 3px, rgba(255,255,255,0.015) 3px, rgba(255,255,255,0.015) 4px),
+    radial-gradient(ellipse at 50% 30%, #2a2522 0%, #1c1a18 70%);
+}
+
+.room {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 64px 20px 100px;
+  gap: 28px;
+}
+
+/* ============ DEVICE SHELL ============ */
+.device {
+  position: relative;
+  width: min(640px, 100%);
+  padding: 56px 44px 54px;
+  background:
+    radial-gradient(ellipse at 28% 0%, var(--shell-highlight) 0%, transparent 55%),
+    linear-gradient(180deg, var(--shell) 0%, var(--shell) 55%, var(--shell-shade) 100%);
+  border-radius: 38px 38px 90px 90px / 38px 38px 54px 54px;
+  box-shadow:
+    inset 0 3px 0 rgba(255,255,255,0.28),
+    inset 0 -6px 0 rgba(0,0,0,0.22),
+    0 28px 70px rgba(0,0,0,0.65),
+    0 4px 0 var(--shell-shade);
+}
+
+/* Corner rivets */
+.device::before,
+.device::after {
+  content: "";
+  position: absolute;
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #f7b48e, var(--shell-shade) 80%);
+  box-shadow: inset 0 -1px 0 rgba(0,0,0,0.3);
+  top: 22px;
+}
+.device::before { left: 22px; }
+.device::after { right: 22px; }
+
+.device__brand {
+  font-size: 18px;
+  letter-spacing: 0.62em;
+  text-align: center;
+  color: var(--shell-shade);
+  margin-bottom: 18px;
+  text-shadow: 0 1px 0 rgba(255,255,255,0.20);
+  padding-left: 0.62em;
+}
+
+.device__speaker {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+}
+.device__speaker i {
+  width: 4px; height: 4px; border-radius: 50%;
+  background: var(--shell-shade);
+  box-shadow: inset 0 1px 0 rgba(0,0,0,0.3);
+}
+
+/* ============ LCD SCREEN ============ */
+.lcd {
+  position: relative;
+  background: linear-gradient(180deg, var(--lcd-top), var(--lcd-bottom));
+  border-radius: 10px;
+  padding: 22px 26px 24px;
+  box-shadow:
+    inset 0 0 0 4px #6b7a4d,
+    inset 0 6px 14px rgba(46,58,31,0.32),
+    0 2px 0 rgba(255,255,255,0.25),
+    0 -2px 0 rgba(0,0,0,0.18);
+  overflow: hidden;
+  animation: lcd-power 0.9s ease;
+}
+
+@keyframes lcd-power {
+  0%   { filter: brightness(1.8) contrast(0.6); opacity: 0.1; }
+  30%  { filter: brightness(1.4) contrast(1.2); opacity: 1; }
+  60%  { filter: brightness(0.9); }
+  100% { filter: none; opacity: 1; }
+}
+
+.lcd::before {
+  content: "";
+  position: absolute; inset: 0;
+  background-image: radial-gradient(circle, rgba(46,58,31,0.09) 0.8px, transparent 1px);
+  background-size: 4px 4px;
+  pointer-events: none;
+}
+
+.lcd::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(255,255,255,0.10), transparent 28%);
+  pointer-events: none;
+}
+
+/* Breathing mascot */
+.creature-sprite {
+  position: absolute;
+  top: 16px; right: 70px;
+  width: 34px; height: 34px;
+  color: var(--ink);
+  animation: breathe 2.4s ease-in-out infinite;
+  z-index: 2;
+  cursor: pointer;
+}
+.creature-sprite.bop { animation: bop 0.5s ease; }
+
+@keyframes breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50%      { transform: translateY(-1px) scaleY(1.06); }
+}
+@keyframes bop {
+  0%, 100% { transform: translateY(0); }
+  45%      { transform: translateY(-10px) scaleY(0.88) scaleX(1.08); }
+}
+
+.warn-flag {
+  position: absolute;
+  top: 18px; right: 22px;
+  width: 22px; height: 22px;
+  color: var(--ink);
+  opacity: 0;
+  transition: opacity 0.2s;
+  z-index: 2;
+}
+.warn-flag.visible {
+  opacity: 1;
+  animation: warn-blink 0.6s steps(2) infinite;
+}
+@keyframes warn-blink { 50% { opacity: 0.3; } }
+
+/* ============ HEADER ============ */
+.lcd__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--ink);
+  font-size: 22px;
+  letter-spacing: 2px;
+  border-bottom: 2px dashed var(--ink-faint);
+  padding-bottom: 10px;
+  margin-bottom: 16px;
+  position: relative;
+}
+
+.lcd__title-tag { display: inline-block; animation: blink 1.6s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0.25; } }
+
+.lcd__meta { font-size: 18px; letter-spacing: 1px; opacity: 0.75; }
+
+/* ============ STATS ============ */
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+
+.stat {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 14px;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s;
+  opacity: 0;
+  transform: translateX(-8px);
+  animation: stat-enter 0.45s ease forwards;
+}
+.stat:nth-child(1) { animation-delay: 0.35s; }
+.stat:nth-child(2) { animation-delay: 0.50s; }
+.stat:nth-child(3) { animation-delay: 0.65s; }
+.stat:nth-child(4) { animation-delay: 0.80s; }
+
+@keyframes stat-enter { to { opacity: 1; transform: translateX(0); } }
+
+.stat:hover { background: rgba(46,58,31,0.07); }
+
+.stat__icon { width: 36px; height: 36px; display: grid; place-items: center; }
+.stat__icon svg { width: 30px; height: 30px; display: block; color: var(--ink); }
+
+.stat__body { display: flex; flex-direction: column; gap: 3px; }
+
+.stat__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: var(--ink);
+  font-size: 20px;
+  letter-spacing: 2px;
+}
+.stat__value { font-variant-numeric: tabular-nums; font-size: 22px; }
+
+/* ============ SEGMENTED BAR ============ */
+.bar {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border: 2px solid var(--ink);
+  background: var(--ink-ghost);
+  border-radius: 2px;
+  height: 20px;
+}
+
+.seg {
+  background: transparent;
+  border: 1px dashed var(--ink-faint);
+  transition: background 0.12s, transform 0.15s;
+  image-rendering: pixelated;
+}
+
+.seg.is-filled {
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  box-shadow: inset -1px -1px 0 rgba(255,255,255,0.15), inset 1px 1px 0 rgba(0,0,0,0.20);
+}
+
+.seg.is-tip { animation: tip-flicker 0.85s steps(2) infinite; }
+@keyframes tip-flicker {
+  0%, 100% { background: var(--ink); }
+  50%      { background: rgba(46,58,31,0.45); }
+}
+
+.seg.pop { animation: seg-pop 0.4s ease; }
+@keyframes seg-pop {
+  0%   { transform: scale(0.2); background: var(--yellow); border-color: var(--yellow); }
+  60%  { transform: scale(1.4); background: var(--yellow); border-color: var(--yellow); }
+  100% { transform: scale(1); background: var(--ink); border-color: var(--ink); }
+}
+
+/* Critical state */
+.stat.is-critical { animation: critical-flash 0.9s steps(2) infinite; }
+@keyframes critical-flash {
+  0%, 100% { background: transparent; }
+  50%      { background: rgba(232, 117, 59, 0.22); }
+}
+
+/* ============ FOOTER ============ */
+.lcd__footer {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 2px dashed var(--ink-faint);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  color: var(--ink);
+}
+
+.ecg { flex: 1; height: 28px; overflow: hidden; }
+.ecg svg { width: 100%; height: 100%; display: block; }
+.ecg path {
+  stroke: var(--ink);
+  stroke-width: 1.4;
+  fill: none;
+  stroke-dasharray: 60 600;
+  animation: ecg-scan 2.6s linear infinite;
+}
+@keyframes ecg-scan {
+  0%   { stroke-dashoffset: 660; }
+  100% { stroke-dashoffset: 0; }
+}
+
+.lcd__status {
+  font-size: 20px;
+  letter-spacing: 1.5px;
+  white-space: nowrap;
+}
+.lcd__status .dot { display: inline-block; animation: blink 1s steps(2) infinite; }
+
+/* ============ CONTROLS ============ */
+.device__controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 32px;
+  padding: 0 16px;
+}
+
+.dpad { position: relative; width: 56px; height: 56px; }
+.dpad::before,
+.dpad::after {
+  content: "";
+  position: absolute;
+  background: var(--shell-shade);
+  border-radius: 5px;
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,0.35), inset 0 2px 0 rgba(255,255,255,0.12);
+}
+.dpad::before { left: 20px; right: 20px; top: 0; bottom: 0; }
+.dpad::after  { top: 20px; bottom: 20px; left: 0; right: 0; }
+
+.buttons { display: flex; gap: 14px; align-items: center; }
+.btn {
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 18px;
+  color: var(--shell-shade);
+  background: radial-gradient(circle at 30% 30%, #fff3e6 0%, var(--cream) 45%, #c79777 100%);
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,0.22), 0 2px 0 rgba(0,0,0,0.35);
+  transform: rotate(-22deg);
+  letter-spacing: 0;
+}
+.btn--b { transform: rotate(-22deg) translateY(8px); }
+
+/* ============ LEGEND ============ */
+.legend {
+  font-size: 17px;
+  color: rgba(255,217,184,0.55);
+  letter-spacing: 1.5px;
+  text-align: center;
+  max-width: 440px;
+}
+.legend strong { color: var(--yellow); font-weight: 400; }
+
+/* ============ RESPONSIVE ============ */
+@media (max-width: 520px) {
+  .device { padding: 44px 22px 42px; }
+  .lcd { padding: 18px 16px 20px; }
+  .device__brand { font-size: 14px; letter-spacing: 0.4em; padding-left: 0.4em; }
+  .creature-sprite { right: 46px; width: 28px; height: 28px; }
+  .stat { grid-template-columns: 30px 1fr; gap: 10px; }
+  .stat__icon svg { width: 24px; height: 24px; }
+  .stat__header { font-size: 17px; letter-spacing: 1.5px; }
+  .stat__value { font-size: 19px; }
+  .lcd__status { font-size: 17px; }
+  .lcd__meta { font-size: 15px; }
+}
+</style>
+</head>
+<body>
+<main class="room">
+
+  <div class="device">
+    <div class="device__speaker"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="device__brand">CLAUMAGOTCHI</div>
+
+    <div class="lcd">
+
+      <!-- Tiny breathing mascot -->
+      <svg class="creature-sprite" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-label="claumagotchi mascot">
+        <rect x="2" y="1" width="4" height="1" fill="currentColor"/>
+        <rect x="1" y="2" width="6" height="5" fill="currentColor"/>
+        <rect x="2" y="3" width="1" height="1" fill="var(--lcd-top)"/>
+        <rect x="5" y="3" width="1" height="1" fill="var(--lcd-top)"/>
+        <rect x="3" y="5" width="2" height="1" fill="var(--lcd-top)"/>
+        <rect x="0" y="7" width="3" height="1" fill="currentColor"/>
+        <rect x="5" y="7" width="3" height="1" fill="currentColor"/>
+      </svg>
+
+      <!-- Low-vitals warning flag -->
+      <svg class="warn-flag" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+        <rect x="3" y="0" width="2" height="1" fill="currentColor"/>
+        <rect x="2" y="1" width="4" height="1" fill="currentColor"/>
+        <rect x="2" y="2" width="4" height="1" fill="currentColor"/>
+        <rect x="1" y="3" width="6" height="1" fill="currentColor"/>
+        <rect x="1" y="4" width="6" height="1" fill="currentColor"/>
+        <rect x="0" y="5" width="8" height="1" fill="currentColor"/>
+        <rect x="0" y="6" width="8" height="1" fill="currentColor"/>
+        <rect x="3" y="2" width="2" height="2" fill="var(--lcd-top)"/>
+        <rect x="3" y="5" width="2" height="1" fill="var(--lcd-top)"/>
+      </svg>
+
+      <header class="lcd__header">
+        <span class="lcd__title">
+          <span class="lcd__title-tag">❖</span> VITALS <span class="lcd__title-tag">❖</span>
+        </span>
+        <span class="lcd__meta">DAY 02 · 847★</span>
+      </header>
+
+      <section class="stats">
+
+        <!-- HUNGER — drumstick -->
+        <article class="stat" data-stat="hunger" data-value="52">
+          <div class="stat__icon">
+            <svg viewBox="0 0 8 8" shape-rendering="crispEdges"><g fill="currentColor">
+              <rect x="3" y="0" width="2" height="1"/>
+              <rect x="2" y="1" width="4" height="1"/>
+              <rect x="1" y="2" width="6" height="2"/>
+              <rect x="2" y="4" width="4" height="1"/>
+              <rect x="3" y="5" width="2" height="2"/>
+              <rect x="2" y="7" width="3" height="1"/>
+            </g></svg>
+          </div>
+          <div class="stat__body">
+            <div class="stat__header">
+              <span class="stat__label">HUNGER</span>
+              <span class="stat__value">52</span>
+            </div>
+            <div class="bar" aria-label="hunger meter"></div>
+          </div>
+        </article>
+
+        <!-- ENERGY — lightning bolt -->
+        <article class="stat" data-stat="energy" data-value="78">
+          <div class="stat__icon">
+            <svg viewBox="0 0 8 8" shape-rendering="crispEdges"><g fill="currentColor">
+              <rect x="4" y="0" width="2" height="1"/>
+              <rect x="3" y="1" width="2" height="1"/>
+              <rect x="2" y="2" width="2" height="1"/>
+              <rect x="1" y="3" width="5" height="1"/>
+              <rect x="4" y="4" width="2" height="1"/>
+              <rect x="3" y="5" width="2" height="1"/>
+              <rect x="2" y="6" width="2" height="1"/>
+              <rect x="1" y="7" width="2" height="1"/>
+            </g></svg>
+          </div>
+          <div class="stat__body">
+            <div class="stat__header">
+              <span class="stat__label">ENERGY</span>
+              <span class="stat__value">78</span>
+            </div>
+            <div class="bar" aria-label="energy meter"></div>
+          </div>
+        </article>
+
+        <!-- JOY — smiley -->
+        <article class="stat" data-stat="joy" data-value="64">
+          <div class="stat__icon">
+            <svg viewBox="0 0 8 8" shape-rendering="crispEdges"><g fill="currentColor">
+              <rect x="2" y="0" width="4" height="1"/>
+              <rect x="1" y="1" width="6" height="1"/>
+              <rect x="0" y="2" width="8" height="1"/>
+              <rect x="0" y="3" width="2" height="1"/>
+              <rect x="3" y="3" width="2" height="1"/>
+              <rect x="6" y="3" width="2" height="1"/>
+              <rect x="0" y="4" width="8" height="1"/>
+              <rect x="0" y="5" width="1" height="1"/>
+              <rect x="2" y="5" width="4" height="1"/>
+              <rect x="7" y="5" width="1" height="1"/>
+              <rect x="1" y="6" width="1" height="1"/>
+              <rect x="6" y="6" width="1" height="1"/>
+              <rect x="2" y="7" width="4" height="1"/>
+            </g></svg>
+          </div>
+          <div class="stat__body">
+            <div class="stat__header">
+              <span class="stat__label">JOY</span>
+              <span class="stat__value">64</span>
+            </div>
+            <div class="bar" aria-label="joy meter"></div>
+          </div>
+        </article>
+
+        <!-- BOND — heart -->
+        <article class="stat" data-stat="bond" data-value="28">
+          <div class="stat__icon">
+            <svg viewBox="0 0 8 8" shape-rendering="crispEdges"><g fill="currentColor">
+              <rect x="1" y="0" width="2" height="1"/>
+              <rect x="5" y="0" width="2" height="1"/>
+              <rect x="0" y="1" width="8" height="3"/>
+              <rect x="1" y="4" width="6" height="1"/>
+              <rect x="2" y="5" width="4" height="1"/>
+              <rect x="3" y="6" width="2" height="1"/>
+            </g></svg>
+          </div>
+          <div class="stat__body">
+            <div class="stat__header">
+              <span class="stat__label">BOND</span>
+              <span class="stat__value">28</span>
+            </div>
+            <div class="bar" aria-label="bond meter"></div>
+          </div>
+        </article>
+
+      </section>
+
+      <footer class="lcd__footer">
+        <div class="ecg">
+          <svg viewBox="0 0 320 28" preserveAspectRatio="none">
+            <path d="M0,14 L40,14 L52,14 L58,6 L64,22 L70,14 L120,14 L132,14 L136,10 L140,18 L144,14 L200,14 L212,14 L218,4 L224,24 L230,14 L320,14"/>
+          </svg>
+        </div>
+        <div class="lcd__status">▸ <span id="status-label">CONTENT</span> <span class="dot">●</span></div>
+      </footer>
+
+    </div>
+
+    <div class="device__controls">
+      <div class="dpad" aria-hidden="true"></div>
+      <div class="buttons">
+        <span class="btn btn--b">B</span>
+        <span class="btn btn--a">A</span>
+      </div>
+    </div>
+  </div>
+
+  <aside class="legend">
+    <strong>TAP</strong> a vital to feed/energize/delight · <strong>CLICK</strong> the blob to greet
+  </aside>
+
+</main>
+
+<script>
+(function () {
+  const stats = [...document.querySelectorAll('.stat')];
+  const statusLabel = document.getElementById('status-label');
+  const warnFlag = document.querySelector('.warn-flag');
+
+  function renderBar(stat, animateTipIndex) {
+    const bar = stat.querySelector('.bar');
+    const value = Math.max(0, Math.min(100, +stat.dataset.value));
+    const filled = Math.round(value / 10);
+    bar.innerHTML = '';
+    for (let i = 0; i < 10; i++) {
+      const seg = document.createElement('span');
+      seg.className = 'seg';
+      if (i < filled) seg.classList.add('is-filled');
+      if (i === filled - 1 && filled > 0 && filled < 10) seg.classList.add('is-tip');
+      if (animateTipIndex != null && i < filled && i >= animateTipIndex) {
+        seg.classList.add('pop');
+        setTimeout((el) => el.classList.remove('pop'), 400, seg);
+      }
+      bar.appendChild(seg);
+    }
+    stat.classList.toggle('is-critical', value < 25);
+    stat.querySelector('.stat__value').textContent = String(value).padStart(2, '0');
+    updateStatus();
+  }
+
+  function updateStatus() {
+    const v = Object.fromEntries(stats.map(s => [s.dataset.stat, +s.dataset.value]));
+    const avg = (v.hunger + v.energy + v.joy + v.bond) / 4;
+    let label = 'CONTENT';
+    if      (v.hunger < 20) label = 'STARVING';
+    else if (v.energy < 20) label = 'EXHAUSTED';
+    else if (v.bond   < 20) label = 'LONELY';
+    else if (v.joy    < 20) label = 'GLOOMY';
+    else if (avg > 85)      label = 'RADIANT';
+    else if (avg > 65)      label = 'HAPPY';
+    else if (avg < 40)      label = 'WEARY';
+    statusLabel.textContent = label;
+
+    const anyCritical = Object.values(v).some(n => n < 25);
+    warnFlag.classList.toggle('visible', anyCritical);
+  }
+
+  stats.forEach(stat => {
+    renderBar(stat);
+    stat.addEventListener('click', () => {
+      const cur = +stat.dataset.value;
+      const prevFilled = Math.round(cur / 10);
+      const next = cur >= 100 ? 20 : Math.min(100, cur + 15);
+      stat.dataset.value = next;
+      renderBar(stat, prevFilled);
+    });
+  });
+
+  // Mascot bop
+  const creature = document.querySelector('.creature-sprite');
+  creature.addEventListener('click', () => {
+    creature.classList.remove('bop');
+    void creature.offsetWidth;
+    creature.classList.add('bop');
+  });
+
+  // Ambient decay — one random stat ticks down every ~2.6s for demo liveliness
+  setInterval(() => {
+    const candidates = stats.filter(s => +s.dataset.value > 0);
+    if (!candidates.length) return;
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    pick.dataset.value = +pick.dataset.value - 1;
+    renderBar(pick);
+  }, 2600);
+})();
+</script>
+</body>
+</html>
