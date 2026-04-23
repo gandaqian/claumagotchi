@@ -18,27 +18,31 @@ import {
 } from "react";
 import {
   CLAU,
-  DialogueBucket,
+  MOOD_FACES,
   MOOD_KEYS,
   MOODS,
   MoodKey,
-  Personality,
-  PERSONALITIES,
-  QUIRKY_MOODS,
-  STAR_ACTIONS,
-  pickFrom,
-  pickLine,
   viewerColor,
 } from "./data";
-import { FORM_KEYS, FORMS, FormKey, PixelSprite } from "./forms";
+import { FORMS, FormKey, PixelSprite, useReducedMotion } from "./forms";
 import {
   ActionAnim,
   ActionKind,
   ActiveAction,
+  BurstRequest,
   EmotionOverlay,
 } from "./overlays";
 import { EvolutionCeremony } from "./EvolutionCeremony";
 import { playSound, setMuted, isMuted, loadMutedPref } from "../../lib/sound";
+import type {
+  AmbientBeat,
+  Reaction,
+  ReactionBody,
+  ReactionFace,
+  ReactionParticle,
+  ReactionSound,
+  MoodShift,
+} from "@/types";
 
 // ── State model ─────────────────────────────────────────────────
 
@@ -108,32 +112,26 @@ function useClau(ns: string): ClauState {
     }
   }, [ns, stats, stage, mood, age]);
 
-  // Derive mood from stats unless locked by a quirky event.
+  // Mood is owned by the AI now (heartbeat ambient beats + interaction
+  // mood_shifts), set via triggerMood. The only client-side override is a
+  // visual safety floor: if the creature is asleep or has effectively no
+  // energy, force "sleeping" regardless of what the LLM last picked. This
+  // exists so a stuck heartbeat can't leave the creature looking awake
+  // while it's mechanically passed out.
+  //
+  // BUT — respect an active AI-set mood lock. Local stats diverge across
+  // browsers (each tab has its own NRG localStorage); when another viewer
+  // interacts and the LLM sends a mood, this tab must show that mood for
+  // the lock duration even if our local NRG is 0. After the lock expires
+  // we snap back to "sleeping". Without this guard, cross-browser /train
+  // on a tab whose NRG already drained shows nothing.
   useEffect(() => {
-    const lock = moodLockRef.current;
-    if (lock && lock.until > Date.now()) {
-      setMood(lock.mood);
-      return;
-    }
-    if (sleeping) {
+    if ((sleeping || stats.energy < 5) && mood !== "sleeping") {
+      const lock = moodLockRef.current;
+      if (lock && lock.until > Date.now()) return;
       setMood("sleeping");
-      return;
     }
-    const { hunger, joy, energy, bond } = stats;
-    // Priority: crisis hunger first, then joyful/cozy bonds (so hop-squash is
-    // reachable even after /play drains energy), then energy/joy gates, then
-    // softer bond states, then content.
-    if (hunger < 18) setMood("feral");
-    else if (hunger < 30) setMood("hungry");
-    else if (joy > 90 && bond > 70) setMood("joyful");
-    else if (bond > 80) setMood("cozy");
-    else if (energy < 15) setMood("dissociating");
-    else if (energy < 25) setMood("tired");
-    else if (joy < 25) setMood("melancholy");
-    else if (joy < 40) setMood("bored");
-    else if (bond > 65) setMood("affectionate");
-    else setMood("content");
-  }, [stats, sleeping]);
+  }, [sleeping, stats.energy, mood]);
 
   // Passive decay — wrap in a transition so the tick doesn't interrupt
   // active sprite animations or chat scrolling.
@@ -237,8 +235,36 @@ type ChatMsg =
   | { id?: number; kind: "sys"; t: string }
   | { id?: number; kind: "star"; t: string }
   | { id?: number; kind: "clau"; t: string }
+  | { id?: number; kind: "dream"; t: string }
   | { id?: number; kind: "you"; name: string; t: string }
   | { id?: number; kind: "viewer"; name: string; color: string; t: string };
+
+function TypingDots() {
+  const dot: CSSProperties = {
+    display: "inline-block",
+    width: 5,
+    height: 5,
+    borderRadius: "50%",
+    background: "rgba(255,243,230,.55)",
+    animation: "clau-typing-dot 1s ease-in-out infinite",
+  };
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 4,
+        padding: "8px 10px",
+        margin: "2px 0",
+      }}
+      aria-label="clau is thinking"
+    >
+      <span style={{ ...dot, animationDelay: "0s" }} />
+      <span style={{ ...dot, animationDelay: ".15s" }} />
+      <span style={{ ...dot, animationDelay: ".3s" }} />
+    </div>
+  );
+}
 
 function ChatRow({ m }: { m: ChatMsg }) {
   if (m.kind === "star") {
@@ -270,6 +296,30 @@ function ChatRow({ m }: { m: ChatMsg }) {
           animation: "clau-slidein .22s ease-out",
         }}
       >
+        {m.t}
+      </div>
+    );
+  }
+  if (m.kind === "dream") {
+    return (
+      <div
+        style={{
+          margin: "6px 4px 6px 16px",
+          padding: "8px 12px",
+          color: "rgba(199,184,255,.78)",
+          fontStyle: "italic",
+          fontSize: 11.5,
+          lineHeight: 1.45,
+          background: "rgba(120,100,180,.08)",
+          borderLeft: "2px solid rgba(160,140,220,.45)",
+          borderRadius: "0 8px 8px 0",
+          animation: "clau-slidein .35s ease-out",
+        }}
+      >
+        <span style={{ marginRight: 6, opacity: 0.8 }}>🌙</span>
+        <span style={{ opacity: 0.6, fontStyle: "normal", fontSize: 10, letterSpacing: ".15em" }}>
+          DREAM ·{" "}
+        </span>
         {m.t}
       </div>
     );
@@ -340,10 +390,12 @@ function LCDOverlays({
   mood,
   action,
   onActionDone,
+  burst,
 }: {
   mood: MoodKey;
   action: ActiveAction | null;
   onActionDone: () => void;
+  burst?: BurstRequest | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 680, h: 425 });
@@ -373,17 +425,16 @@ function LCDOverlays({
         overflow: "hidden",
       }}
     >
-      <EmotionOverlay mood={mood} center={center} />
+      <EmotionOverlay mood={mood} center={center} burst={burst} />
       <ActionAnim action={action} center={center} onDone={onActionDone} />
     </div>
   );
 }
 
-// ── Tweaks (form + personality picker) ──────────────────────────
+// ── Tweaks (form + mood-override picker) ────────────────────────
 
 interface Tweaks {
   form: FormKey;
-  personality: Personality;
   // QA/demo aid: when set, bypasses the derived mood so animators can inspect
   // mood-specific body keyframes (smug, plotting, bored, cozy-groove, etc.).
   // null = use derived mood.
@@ -391,8 +442,7 @@ interface Tweaks {
 }
 
 const DEFAULT_TWEAKS: Tweaks = {
-  form: "fennec",
-  personality: "cheerful",
+  form: "claumagotchi",
   moodOverride: null,
 };
 
@@ -505,7 +555,7 @@ function TweaksPanel({
               textTransform: "uppercase",
             }}
           >
-            Form & personality
+            Form & mood override
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -522,6 +572,32 @@ function TweaksPanel({
             }}
           >
             reset
+          </button>
+          <button
+            onClick={() => {
+              if (typeof window === "undefined") return;
+              if (
+                !window.confirm(
+                  "Wipe all local state? Clears tweaks, mood/stats cache, visitor name, mute pref. Reloads.",
+                )
+              ) return;
+              ["clau:tweaks", "clau:v1", "clau:visitor_name", "clau:muted"].forEach(
+                (k) => window.localStorage.removeItem(k),
+              );
+              window.location.reload();
+            }}
+            style={{
+              background: "transparent",
+              border: "1px solid rgba(180,40,40,.35)",
+              borderRadius: 999,
+              padding: "4px 10px",
+              fontSize: 11,
+              color: "#a02828",
+              cursor: "pointer",
+            }}
+            title="Clears localStorage and reloads — nukes any stuck moodOverride or stale state"
+          >
+            wipe local
           </button>
           <button
             onClick={onClose}
@@ -546,82 +622,6 @@ function TweaksPanel({
           letterSpacing: ".14em",
           textTransform: "uppercase",
           opacity: 0.55,
-          marginBottom: 8,
-        }}
-      >
-        Form
-      </div>
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          flexWrap: "wrap",
-          marginBottom: 6,
-        }}
-      >
-        {FORM_KEYS.map((f) => (
-          <FormThumb
-            key={f}
-            form={f}
-            selected={tw.form === f}
-            onClick={() => setTw({ form: f })}
-          />
-        ))}
-      </div>
-      <div
-        style={{
-          fontSize: 11,
-          fontStyle: "italic",
-          opacity: 0.7,
-          marginBottom: 18,
-        }}
-      >
-        {FORMS[tw.form].subtitle}
-      </div>
-
-      <div
-        style={{
-          fontSize: 11,
-          letterSpacing: ".14em",
-          textTransform: "uppercase",
-          opacity: 0.55,
-          marginBottom: 8,
-        }}
-      >
-        Personality
-      </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {PERSONALITIES.map((p) => (
-          <button
-            key={p}
-            onClick={() => setTw({ personality: p })}
-            style={{
-              padding: "7px 12px",
-              borderRadius: 999,
-              border:
-                tw.personality === p
-                  ? "1.5px solid #E8753B"
-                  : "1px solid rgba(42,29,20,.15)",
-              background: tw.personality === p ? "#E8753B" : "#fff",
-              color: tw.personality === p ? "#fff" : "#2A1D14",
-              fontSize: 12,
-              cursor: "pointer",
-              fontWeight: 500,
-              transition: "all .12s",
-            }}
-          >
-            {p}
-          </button>
-        ))}
-      </div>
-
-      <div
-        style={{
-          fontSize: 11,
-          letterSpacing: ".14em",
-          textTransform: "uppercase",
-          opacity: 0.55,
-          marginTop: 18,
           marginBottom: 8,
           display: "flex",
           justifyContent: "space-between",
@@ -688,71 +688,11 @@ function TweaksPanel({
           lineHeight: 1.4,
         }}
       >
-        Inspirations: fennec fox (alert ears), owlet (thoughtful), red panda
-        (fluffy), axolotl (smiley amphibian), sprite (Ghibli-ish antennae).
-        All share the same orange palette + face system so personality reads
-        across forms.
+        Inspired by the Claude Code mascot: a chunky orange chibi with two
+        Anthropic-asterisk rays on top, expressive dot eyes, and a cream
+        belly. Mood drives posture, breath, ear-twitch, and face cycling.
       </div>
     </div>
-  );
-}
-
-function FormThumb({
-  form,
-  selected,
-  onClick,
-}: {
-  form: FormKey;
-  selected: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        width: 82,
-        height: 96,
-        border: "none",
-        cursor: "pointer",
-        background: selected ? "#2A1D14" : "#fff",
-        color: selected ? "#FFE1C2" : "#2A1D14",
-        borderRadius: 10,
-        padding: 6,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 4,
-        boxShadow: selected
-          ? "0 0 0 2px #E8753B, 0 6px 14px -6px rgba(0,0,0,.3)"
-          : "0 1px 2px rgba(0,0,0,.1)",
-        transition: "all .15s",
-      }}
-    >
-      <div
-        style={{
-          width: 60,
-          height: 60,
-          background: selected ? "#3a2a1c" : "#FFF3E6",
-          borderRadius: 6,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          overflow: "hidden",
-        }}
-      >
-        <PixelSprite form={form} face="content" frame={0} scale={4.5} />
-      </div>
-      <div
-        style={{
-          fontFamily: "'Space Grotesk',sans-serif",
-          fontSize: 10,
-          letterSpacing: ".05em",
-          fontWeight: 600,
-        }}
-      >
-        {FORMS[form].label}
-      </div>
-    </button>
   );
 }
 
@@ -974,17 +914,51 @@ const styles: Record<string, CSSProperties> = {
 function Inner() {
   const [tw, setTw] = useTweaks();
   const clau = useClau("v1");
-  const { personality, form, moodOverride } = tw;
+  const { form, moodOverride } = tw;
   // Override is a visual-only QA/demo hook — it swaps the rendered mood so
   // animators can inspect mood-specific body keyframes without grinding stats.
   // Actual state-driven logic (dialogue bucket, stat decay) still uses clau.mood.
   const effectiveMood: MoodKey = moodOverride ?? clau.mood;
 
+  // Sub-emotion cycler: even while idling in one mood, the face drifts across
+  // a small pool every 12-30s so the creature never looks frozen. Faster for
+  // energetic moods (joyful/feral), slower for low-arousal moods (tired/sleeping).
+  const [subFace, setSubFace] = useState<ReactionFace>("soft");
+  useEffect(() => {
+    const pool = MOOD_FACES[effectiveMood] ?? ["soft"];
+    // Immediate pick on mood change so the face snaps to the new mood.
+    setSubFace(pool[Math.floor(Math.random() * pool.length)]);
+    if (pool.length <= 1) return; // no cycle needed
+    const isEnergetic =
+      effectiveMood === "joyful" ||
+      effectiveMood === "feral" ||
+      effectiveMood === "vibing" ||
+      effectiveMood === "cranky" ||
+      effectiveMood === "plotting" ||
+      effectiveMood === "hungry";
+    const isCalm = effectiveMood === "tired" || effectiveMood === "sleeping" || effectiveMood === "dissociating";
+    // Faster cycling reads as "alive" — a face that holds 20s feels frozen.
+    const minMs = isEnergetic ? 3500 : isCalm ? 10000 : 6500;
+    const maxMs = isEnergetic ? 7000 : isCalm ? 18000 : 12000;
+    let alive = true;
+    let handle: ReturnType<typeof setTimeout> | null = null;
+    const tick = () => {
+      if (!alive) return;
+      setSubFace(pool[Math.floor(Math.random() * pool.length)]);
+      handle = setTimeout(tick, minMs + Math.random() * (maxMs - minMs));
+    };
+    handle = setTimeout(tick, minMs + Math.random() * (maxMs - minMs));
+    return () => {
+      alive = false;
+      if (handle) clearTimeout(handle);
+    };
+  }, [effectiveMood]);
+
   // Keep the latest reactive values in a ref so mount-once intervals don't
   // thrash on each re-render (useClau returns a fresh object each render).
-  const latest = useRef({ clau, personality, form });
+  const latest = useRef({ clau, form });
   useEffect(() => {
-    latest.current = { clau, personality, form };
+    latest.current = { clau, form };
   });
 
   // PixelSprite now drives its own random blink (4–7s cadence, 140ms flick).
@@ -1001,6 +975,16 @@ function Inner() {
   // Real cross-visitor counts, polled from /api/state.
   const [viewersLastHour, setViewersLastHour] = useState<number>(0);
   const [totalInteractions, setTotalInteractions] = useState<number>(0);
+  // Server-authoritative stage + age. Client simulation still runs locally
+  // (legacy), but these fields drive the visible pills so the header matches
+  // reality instead of decayed localStorage values.
+  const [serverStage, setServerStage] = useState<string | null>(null);
+  const [serverAgeHours, setServerAgeHours] = useState<number | null>(null);
+  // Track the freshest REM dream id so we can surface new dreams into the
+  // chat feed exactly once. Initialized to null so the FIRST dream we see
+  // after mount registers as "new" (good for hot reloads during dev).
+  const lastSeenDreamIdRef = useRef<string | null>(null);
+  const dreamSeenOnMount = useRef(false);
   useEffect(() => {
     let mounted = true;
     const pull = async () => {
@@ -1011,6 +995,26 @@ function Inner() {
         if (!mounted) return;
         setViewersLastHour(d.viewers_last_hour ?? 0);
         setTotalInteractions(d.creature?.total_interactions ?? 0);
+        setServerStage(d.creature?.stage ?? null);
+        setServerAgeHours(d.creature?.age_hours ?? null);
+        // Surface a fresh dream as a chat-feed message — but only if it's
+        // genuinely new this session. On mount we record the current dream
+        // id without pushing, so reloading the page doesn't re-announce an
+        // old dream.
+        const dream = d.last_dream as
+          | { id: string; content: string; created_at: string }
+          | null;
+        if (dream) {
+          if (!dreamSeenOnMount.current) {
+            lastSeenDreamIdRef.current = dream.id;
+            dreamSeenOnMount.current = true;
+          } else if (dream.id !== lastSeenDreamIdRef.current) {
+            lastSeenDreamIdRef.current = dream.id;
+            push({ kind: "dream", t: dream.content });
+          }
+        } else {
+          dreamSeenOnMount.current = true;
+        }
       } catch {
         // offline — keep last value
       }
@@ -1021,12 +1025,33 @@ function Inner() {
       mounted = false;
       clearInterval(id);
     };
+    // push is stable via useCallback; intentionally excluded from deps to
+    // avoid re-creating the polling interval on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Refs for feed dedupe + idle-utterance gating.
+  // When the client-side stat tracker flips the creature into sleeping
+  // (because energy hit 0), fire POST /api/sleep with reason='energy'. The
+  // server's cooldown guard in dreamInternal() prevents duplication if the
+  // user also ran /sleep at the same time. Fire-and-forget; the generated
+  // dream will surface through the /api/state poll above.
+  const lastSleepingRef = useRef(false);
+  useEffect(() => {
+    if (clau.sleeping && !lastSleepingRef.current) {
+      void fetch("/api/sleep", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: "energy" }),
+      }).catch(() => {
+        // best-effort; server may still be coming up
+      });
+    }
+    lastSleepingRef.current = clau.sleeping;
+  }, [clau.sleeping]);
+
+  // Refs for feed dedupe.
   const selfSentIds = useRef<Set<string>>(new Set());
   const seenFeedIds = useRef<Set<string>>(new Set());
-  const lastFeedMsgAt = useRef<number>(0);
   // Shared between run() and the feed poller so POST can advance the
   // watermark before the next poll fires — closes the self-echo race.
   const sinceIsoRef = useRef<string>(new Date().toISOString());
@@ -1044,20 +1069,75 @@ function Inner() {
   const [msgs, setMsgs] = useState<ChatMsg[]>(() => [
     { kind: "sys", t: "you joined the stream. clau doesn't notice yet." },
     { kind: "sys", t: "type /help for commands, or just say something." },
-    { kind: "clau", t: pickLine("cheerful", "idle") },
   ]);
+  // True while a /api/interact POST is in flight — drives the typing-dots row
+  // pinned at the bottom of the chat feed. Cleaner than a sentinel chat row.
+  const [isThinking, setIsThinking] = useState(false);
+  // Increments on every ambient beat. Used as a React `key` on the heartbeat
+  // indicator dot so its CSS animation restarts (pops) each tick — visible
+  // confirmation a beat just landed even if the current line/mood is similar.
+  const [beatCount, setBeatCount] = useState(0);
 
-  const push = useCallback((m: ChatMsg) => {
+  // ── Mouth lip-sync ────────────────────────────────────────────────────
+  // Classic Tamagotchi beep-beep mouth. When a clau message lands, toggle
+  // an open-mouth cell on/off every ~110ms for ~700ms so the creature looks
+  // like it's actually talking. Cheapest possible aliveness hack and has
+  // been missing since day 1.
+  const [mouthOpen, setMouthOpen] = useState(false);
+  const mouthIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mouthStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerLipSync = useCallback((durationMs = 700) => {
+    if (mouthIntervalRef.current) clearInterval(mouthIntervalRef.current);
+    if (mouthStopTimerRef.current) clearTimeout(mouthStopTimerRef.current);
+    setMouthOpen(true);
+    mouthIntervalRef.current = setInterval(() => {
+      setMouthOpen((prev) => !prev);
+    }, 110);
+    mouthStopTimerRef.current = setTimeout(() => {
+      if (mouthIntervalRef.current) {
+        clearInterval(mouthIntervalRef.current);
+        mouthIntervalRef.current = null;
+      }
+      setMouthOpen(false);
+    }, durationMs);
+  }, []);
+
+  useEffect(() => () => {
+    if (mouthIntervalRef.current) clearInterval(mouthIntervalRef.current);
+    if (mouthStopTimerRef.current) clearTimeout(mouthStopTimerRef.current);
+  }, []);
+
+  const push = useCallback((m: ChatMsg): number => {
+    const id = Date.now() + Math.random();
     setMsgs((ms) => {
-      const next = [...ms, { ...m, id: Date.now() + Math.random() }];
+      const next = [...ms, { ...m, id }];
       return next.length > 80 ? next.slice(-80) : next;
     });
+    // Lip-sync only for clau speech — not system messages, not user input.
+    // Length-scaled: longer messages talk longer, up to 1.4s cap.
+    if (m.kind === "clau" && typeof m.t === "string") {
+      const dur = Math.min(1400, 400 + m.t.length * 25);
+      triggerLipSync(dur);
+    }
+    return id;
+  }, [triggerLipSync]);
+
+  // Patch an existing message's text by id. Used by the streaming reply
+  // path to append tokens into a ghost clau bubble. Keeps lip-sync alive by
+  // retriggering briefly on each token burst (so the mouth keeps moving).
+  const patchMsgText = useCallback((id: number, t: string) => {
+    setMsgs((ms) =>
+      ms.map((m) =>
+        m.id === id && "t" in m ? ({ ...m, t } as ChatMsg) : m,
+      ),
+    );
   }, []);
 
   const feedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
-  }, [msgs]);
+  }, [msgs, isThinking]);
 
   const [action, setAction] = useState<ActiveAction | null>(null);
   const actionIdRef = useRef(0);
@@ -1067,6 +1147,195 @@ function Inner() {
     playSound(kind);
   }, []);
   const clearAction = useCallback(() => setAction(null), []);
+
+  // ── LLM reaction dispatcher ─────────────────────────────────────
+  // Every /api/interact reply carries an optional `reaction` with 4 channels
+  // (face/body/particles/sound). Each channel is independent and self-clearing.
+  // Reduced-motion gates the high-amplitude body gestures and particle bursts
+  // (the vestibular ones) — face changes and sounds still fire because they
+  // carry the emotional signal without movement.
+  const reducedMotion = useReducedMotion();
+  const [reactionBody, setReactionBody] = useState<ReactionBody | null>(null);
+  const reactionBodyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [burstReq, setBurstReq] = useState<BurstRequest | null>(null);
+  const burstIdRef = useRef(0);
+  // pinnedFace wins over the sub-emotion cycler for ~2.5s after a reply;
+  // PixelSprite reads it via `expressionFace={pinnedFace ?? subFace}`.
+  const [pinnedFace, setPinnedFace] = useState<ReactionFace | null>(null);
+  const pinnedFaceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Mirror `action` into a ref so the fetch handler reads the live value on
+  // response arrival — not the value that was closed over when the fetch fired.
+  // Prevents a reaction body from dispatching on top of a slash-command action
+  // that the user clicked while the LLM was still thinking.
+  const actionRef = useRef<ActiveAction | null>(null);
+  useEffect(() => { actionRef.current = action; }, [action]);
+
+  // Generation counter for reaction cancellation. Every new reaction bumps it.
+  // Any setTimeout that fires late checks its captured gen against the current
+  // value and bails if stale. This is how we prevent an un-pin (or a cascade
+  // beat from an old reaction) from clobbering the current reaction.
+  // Extensible: Phase 2 staged reactions will schedule multiple beats; each
+  // will capture gen once at dispatch time.
+  const reactionGenRef = useRef(0);
+
+  const triggerReactionBody = useCallback((body: ReactionBody, durMs = 1500) => {
+    const gen = reactionGenRef.current;
+    setReactionBody(body);
+    if (reactionBodyTimer.current) clearTimeout(reactionBodyTimer.current);
+    reactionBodyTimer.current = setTimeout(() => {
+      if (gen !== reactionGenRef.current) return;
+      setReactionBody(null);
+    }, durMs);
+  }, []);
+
+  const triggerFace = useCallback((face: ReactionFace, durMs = 3500) => {
+    const gen = reactionGenRef.current;
+    setPinnedFace(face);
+    if (pinnedFaceTimer.current) clearTimeout(pinnedFaceTimer.current);
+    pinnedFaceTimer.current = setTimeout(() => {
+      if (gen !== reactionGenRef.current) return;
+      setPinnedFace(null);
+    }, durMs);
+  }, []);
+
+  // MoodShift strings come from the LLM response. Map each to a MoodKey the
+  // client understands. Null = no mood lock triggered by the reply.
+  const moodShiftToMoodKey = useCallback(
+    (shift: MoodShift): MoodKey | null => {
+      switch (shift) {
+        case "happier":      return "joyful";
+        case "sadder":       return "melancholy";
+        case "more_excited": return "vibing";
+        case "more_anxious": return "cranky";
+        case "more_chaotic": return "plotting";
+        case "none":
+        default:             return null;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => () => {
+    if (reactionBodyTimer.current) clearTimeout(reactionBodyTimer.current);
+    if (pinnedFaceTimer.current) clearTimeout(pinnedFaceTimer.current);
+  }, []);
+
+  // ── Eye tracking ─────────────────────────────────────────────────────
+  // The creature's eyes follow the cursor (subtle, eased via CSS transition)
+  // and glance toward the chat input when it's focused. Max ~4px drift so
+  // the pupils never leave their sockets. Transition lives on the EyeLayer
+  // inside PixelSprite; we just publish a target offset here.
+  const spriteWrapperRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const [eyeOffset, setEyeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const inputFocusedRef = useRef(false);
+  // Idle eye-dart: every 4-8s pick a random offset for ~200ms, then rest.
+  // Reads as "scanning" — one of the highest-ROI aliveness signals.
+  const eyeDartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const sprite = spriteWrapperRef.current;
+    if (!sprite) return;
+    // pointermove fires at 60-120Hz. Raw setState per event would rerender
+    // the whole Inner() tree hundreds of times per second. Throttle via rAF
+    // and skip the state update when the integer-rounded offset didn't move
+    // — eyes only travel ±4px total, so most moves round to the same pixel.
+    const MAX_DRIFT = 4;
+    let pending: { x: number; y: number } | null = null;
+    let rafId: number | null = null;
+    // Cache the sprite rect; invalidate on window resize/scroll.
+    let rect = sprite.getBoundingClientRect();
+    const refreshRect = () => { rect = sprite.getBoundingClientRect(); };
+    const handleMove = (e: PointerEvent) => {
+      if (inputFocusedRef.current) return;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = (e.clientX - cx) / (rect.width / 2);
+      const dy = (e.clientY - cy) / (rect.height / 2);
+      pending = {
+        x: Math.round(Math.max(-1, Math.min(1, dx)) * MAX_DRIFT),
+        y: Math.round(Math.max(-1, Math.min(1, dy)) * (MAX_DRIFT / 2)),
+      };
+      if (rafId != null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        const next = pending;
+        if (!next) return;
+        setEyeOffset((prev) =>
+          prev.x === next.x && prev.y === next.y ? prev : next,
+        );
+      });
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("resize", refreshRect);
+    window.addEventListener("scroll", refreshRect, true);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("resize", refreshRect);
+      window.removeEventListener("scroll", refreshRect, true);
+      if (rafId != null) cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  useEffect(() => {
+    const input = chatInputRef.current;
+    if (!input) return;
+    const onFocus = () => {
+      inputFocusedRef.current = true;
+      // Chat input lives BELOW the sprite on most layouts, so glance down+right.
+      setEyeOffset({ x: 3, y: 3 });
+    };
+    const onBlur = () => {
+      inputFocusedRef.current = false;
+      setEyeOffset({ x: 0, y: 0 });
+    };
+    input.addEventListener("focus", onFocus);
+    input.addEventListener("blur", onBlur);
+    return () => {
+      input.removeEventListener("focus", onFocus);
+      input.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  // Mirror pinnedFace into a ref so the eye-dart timer reads the live value
+  // without re-subscribing the entire interval chain every time a reaction
+  // pins a new face.
+  const pinnedFaceRef = useRef<ReactionFace | null>(null);
+  useEffect(() => { pinnedFaceRef.current = pinnedFace; }, [pinnedFace]);
+
+  // Periodic eye-dart during idle — a quick saccade every 4-8s so the
+  // creature reads as scanning. Suppressed when cursor/input is driving
+  // the eyes, AND while a reaction face is pinned — a starry-eyed creature
+  // making intentional eye contact shouldn't suddenly look away.
+  useEffect(() => {
+    let alive = true;
+    const schedule = () => {
+      const delay = 4000 + Math.random() * 4000;
+      eyeDartRef.current = setTimeout(() => {
+        if (!alive) return;
+        const suppressed = inputFocusedRef.current || pinnedFaceRef.current !== null;
+        if (!suppressed) {
+          const dartX = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 2);
+          const dartY = (Math.random() - 0.5) * 3;
+          setEyeOffset({ x: dartX, y: dartY });
+          eyeDartRef.current = setTimeout(() => {
+            if (!alive) return;
+            if (!inputFocusedRef.current && pinnedFaceRef.current === null) {
+              setEyeOffset({ x: 0, y: 0 });
+            }
+            schedule();
+          }, 220);
+        } else {
+          schedule();
+        }
+      }, delay);
+    };
+    schedule();
+    return () => {
+      alive = false;
+      if (eyeDartRef.current) clearTimeout(eyeDartRef.current);
+    };
+  }, []);
 
   // Mute toggle — persisted to localStorage
   const [muted, setMutedState] = useState(false);
@@ -1096,89 +1365,161 @@ function Inner() {
     }
   }, [clau.stage]);
 
-  // Mount-once intervals:
-  // - feed poller: real cross-visitor chat (3s) — the Thesis-B source of truth.
-  // - star actions: ambient narrator (kept — theater, not faked users).
-  // - idle clau utterance: only fires when the real feed has been silent >30s.
+  // Real-time stream: every viewer holds one SSE connection to /api/stream.
+  // Two event kinds arrive: "interaction" (real visitor chat) and "ambient"
+  // (LLM-generated heartbeat beats every ~12s). Both render through the same
+  // reaction primitives the LLM already uses for replies on /api/interact.
   useEffect(() => {
-    const feedId = setInterval(async () => {
+    const es = new EventSource("/api/stream");
+    es.onmessage = (ev) => {
       try {
-        const r = await fetch(
-          "/api/feed?since=" + encodeURIComponent(sinceIsoRef.current),
-        );
-        if (!r.ok) return;
-        const d = (await r.json()) as {
-          interactions?: Array<{
-            id: string;
-            visitor_name: string;
-            action_type: string;
-            message: string | null;
-            creature_response: string | null;
-            created_at: string;
-          }>;
-        };
-        const items = d.interactions ?? [];
-        for (const it of items) {
-          // ISO-8601 timestamps sort lexicographically, so > is a valid
-          // watermark comparison (no Date parsing needed).
-          if (it.created_at > sinceIsoRef.current) sinceIsoRef.current = it.created_at;
-          if (seenFeedIds.current.has(it.id)) continue;
+        const event = JSON.parse(ev.data) as
+          | {
+              type: "interaction";
+              interaction: {
+                id: string;
+                visitor_name: string;
+                action_type: string;
+                message: string | null;
+                creature_response: string | null;
+                created_at: string;
+              };
+              reaction: {
+                face: ReactionFace | null;
+                body: ReactionBody | null;
+                particles: ReactionParticle | null;
+                sound: ReactionSound | null;
+              } | null;
+              mood_shift: MoodShift;
+              mood?: MoodKey | null;
+            }
+          | { type: "ambient"; beat: AmbientBeat };
+        if (event.type === "interaction") {
+          const it = event.interaction;
+          if (it.created_at > sinceIsoRef.current) {
+            sinceIsoRef.current = it.created_at;
+          }
+          if (seenFeedIds.current.has(it.id)) return;
           seenFeedIds.current.add(it.id);
-          // Cap seen-set to avoid unbounded growth over long sessions.
           if (seenFeedIds.current.size > 200) {
             const first = seenFeedIds.current.values().next().value;
             if (first !== undefined) seenFeedIds.current.delete(first);
           }
-          // Skip our own echoed messages.
-          if (selfSentIds.current.has(it.id)) continue;
-          const name = it.visitor_name || "anonymous";
-          const msgText = it.message ?? `[${it.action_type}]`;
-          push({ kind: "viewer", name, color: viewerColor(name), t: msgText });
-          if (it.creature_response) {
+          // For self-sent rows, the local optimistic render already showed
+          // "you: <msg>" — suppress the viewer-echo line.
+          const isSelf = selfSentIds.current.has(it.id);
+          if (!isSelf) {
+            const name = it.visitor_name || "anonymous";
+            const msgText = it.message ?? `[${it.action_type}]`;
+            push({ kind: "viewer", name, color: viewerColor(name), t: msgText });
+          }
+          // Self-sent TALK actions stream their reply live through the
+          // POST body (ghost bubble gets appended as tokens arrive). Don't
+          // double-render the clau bubble from the SSE broadcast echo.
+          // Slash actions (feed/play/…) don't stream client-side, so their
+          // reply still comes through here.
+          const selfTalkStreamed = isSelf && it.action_type === "talk";
+          if (it.creature_response && !selfTalkStreamed) {
             push({ kind: "clau", t: it.creature_response });
           }
-          lastFeedMsgAt.current = Date.now();
+          // Reaction + mood dispatch — applies to ALL viewers (including the
+          // sender) so the creature's animation/mood changes are seen on every
+          // open browser. This is the single source of truth; the local POST
+          // path no longer dispatches reactions itself.
+          reactionGenRef.current += 1;
+          const rct = event.reaction;
+          if (rct) {
+            if (rct.face) triggerFace(rct.face);
+            if (rct.body && !actionRef.current && !reducedMotion) triggerReactionBody(rct.body);
+            if (rct.particles && !reducedMotion) {
+              burstIdRef.current += 1;
+              setBurstReq({ particle: rct.particles, id: burstIdRef.current });
+            }
+            if (rct.sound) playSound(rct.sound);
+          }
+          // Prefer the absolute mood when the server sent one — same schema
+          // the ambient path uses, no delta mapping needed. Fall back to the
+          // old mood_shift → MoodKey translation for back-compat (older
+          // server revisions, cached service workers, etc.).
+          if (event.mood && MOOD_KEYS.includes(event.mood)) {
+            latest.current.clau.triggerMood(
+              event.mood,
+              rct?.body ? 6000 : 3500,
+            );
+          } else if (event.mood_shift) {
+            const mapped = moodShiftToMoodKey(event.mood_shift);
+            if (mapped) {
+              latest.current.clau.triggerMood(
+                mapped,
+                rct?.body ? 6000 : 3500,
+              );
+            }
+          }
+        } else if (event.type === "ambient") {
+          const beat = event.beat;
+          // Bump beat counter so the heartbeat dot pops.
+          setBeatCount((n) => n + 1);
+          // Render line as creature speech (gets lip-sync).
+          push({ kind: "clau", t: beat.line });
+          // Reaction dispatch — same primitives the interact reply uses.
+          // Bump generation so any in-flight pin-clearing timers from a
+          // prior beat don't clobber this one.
+          reactionGenRef.current += 1;
+          if (beat.face) triggerFace(beat.face as ReactionFace);
+          if (beat.body && !actionRef.current && !reducedMotion) {
+            triggerReactionBody(beat.body as ReactionBody);
+          }
+          if (beat.particles && !reducedMotion) {
+            burstIdRef.current += 1;
+            setBurstReq({
+              particle: beat.particles as ReactionParticle,
+              id: burstIdRef.current,
+            });
+          }
+          if (beat.sound) playSound(beat.sound as ReactionSound);
+          // Mood lock — visual mood holds for the duration the LLM picked.
+          latest.current.clau.triggerMood(
+            beat.mood as MoodKey,
+            beat.mood_hold_ms,
+          );
         }
       } catch {
-        // offline — skip this tick
+        // malformed event — skip
       }
-    }, 3000);
-
-    const starId = setInterval(() => {
-      if (Math.random() < 0.75) {
-        push({ kind: "star", t: pickFrom(STAR_ACTIONS) });
-        if (Math.random() < 0.4) {
-          latest.current.clau.triggerMood(pickFrom(QUIRKY_MOODS), 6000);
-        }
-      }
-    }, 8500);
-
-    const utterId = setInterval(() => {
-      // Only fill silence — if a real message arrived recently, stay quiet.
-      if (Date.now() - lastFeedMsgAt.current < 30000) return;
-      const { clau: c, personality: p } = latest.current;
-      const bucket: DialogueBucket =
-        c.mood === "hungry" || c.mood === "feral"
-          ? "hungry"
-          : c.mood === "tired" || c.mood === "dissociating"
-            ? "tired"
-            : c.mood === "sad" || c.mood === "melancholy"
-              ? "sad"
-              : c.mood === "joyful"
-                ? "joyful"
-                : "idle";
-      push({ kind: "clau", t: pickLine(p, bucket) });
-    }, 13000);
+    };
+    es.onerror = () => {
+      // EventSource auto-reconnects; we don't manually retry.
+    };
 
     return () => {
-      clearInterval(feedId);
-      clearInterval(starId);
-      clearInterval(utterId);
+      es.close();
     };
-  }, [push]);
+  }, [push, triggerFace, triggerReactionBody, moodShiftToMoodKey]);
 
   const [input, setInput] = useState("");
   const [tweaksOpen, setTweaksOpen] = useState(false);
+
+  // Fire-and-forget POST that lets the AI react to a slash action. Reply
+  // arrives via SSE; we don't await it. Mints a UUID and pre-registers it
+  // so the SSE handler skips the viewer-echo line for our own action.
+  const postSlashAction = useCallback(
+    (action: "feed" | "play" | "pet" | "clean" | "walk" | "train") => {
+      const id = crypto.randomUUID();
+      rememberSelfId(id);
+      void fetch("/api/interact", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action,
+          visitor_name: visitorNameRef.current || "anonymous",
+          interaction_id: id,
+        }),
+      }).catch(() => {
+        // best-effort — if it fails, the local animation already played
+      });
+    },
+    [rememberSelfId],
+  );
 
   const run = useCallback(
     async (raw: string) => {
@@ -1189,7 +1530,11 @@ function Inner() {
       const slash = cmd.match(/^\/(\w+)(?:\s+(.+))?$/);
       if (slash) {
         const verb = slash[1].toLowerCase();
-        const actMap: Record<string, ActKind & ActionKind> = {
+        // Narrowed to the 6 actions that are both client animation kinds
+        // (ActKind/ActionKind, minus "chat") AND server ActionTypes — so we
+        // can hand `mapped` directly to postSlashAction below without a cast.
+        type SlashAction = "feed" | "play" | "pet" | "clean" | "walk" | "train";
+        const actMap: Record<string, SlashAction> = {
           feed: "feed",
           play: "play",
           pet: "pet",
@@ -1216,28 +1561,44 @@ function Inner() {
         } else if (verb === "sleep") {
           if (!clau.sleeping) clau.toggleSleep();
           playAction("sleep", 2600);
-          push({ kind: "clau", t: pickLine(personality, "tired") });
+          // Server fires a real dream cycle; the next ambient beat (or the
+          // dream surfacing via /api/state) is what the creature "says"
+          // about going to sleep. No canned line.
+          void fetch("/api/sleep", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ reason: "manual" }),
+          }).catch(() => {});
         } else if (verb === "wake") {
           if (clau.sleeping) clau.toggleSleep();
           playAction("wake", 1800);
-          push({ kind: "clau", t: "fine fine FINE i'm up." });
         } else if (actMap[verb]) {
           const mapped = actMap[verb];
           clau.act(mapped);
           playAction(mapped, mapped === "feed" ? 2800 : mapped === "play" ? 2800 : mapped === "pet" ? 3600 : 2400);
-          const bucket: DialogueBucket =
-            verb === "feed" ? "fed" : verb === "play" ? "played" : "idle";
-          push({ kind: "clau", t: pickLine(personality, bucket) });
+          // POST the action to the AI so it can react with a real line.
+          // The reply arrives via SSE — we don't block on it.
+          postSlashAction(mapped);
         } else {
           push({ kind: "sys", t: `unknown command: /${verb}. try /help.` });
         }
         return;
       }
 
-      // Plain chat → real POST /api/interact. Creature response comes from Claude.
+      // Plain chat → POST /api/interact, response streams back as SSE.
+      // Ghost bubble is inserted immediately so the user sees something
+      // happen; tokens append to it as they arrive. Final `done` frame
+      // carries the authoritative state (creature stats, reaction, mood).
       clau.act("chat");
       playSound("chat");
-      push({ kind: "sys", t: "clau is thinking…" });
+      setIsThinking(true);
+      const interaction_id = crypto.randomUUID();
+      rememberSelfId(interaction_id);
+      // Ghost CLAU bubble — empty text until the first token lands. No
+      // lip-sync fires yet (length 0). Tokens patch it in place.
+      const ghostId = push({ kind: "clau", t: "" });
+      let accumulated = "";
+
       try {
         const r = await fetch("/api/interact", {
           method: "POST",
@@ -1246,35 +1607,96 @@ function Inner() {
             action: "talk",
             message: cmd,
             visitor_name: visitorNameRef.current || "anonymous",
+            interaction_id,
           }),
         });
-        setMsgs((ms) => ms.filter((m) => m.t !== "clau is thinking…"));
-        if (!r.ok) {
-          push({ kind: "sys", t: `(clau is napping — status ${r.status})` });
-          push({ kind: "clau", t: pickLine(personality, "idle") });
+        if (!r.ok || !r.body) {
+          setIsThinking(false);
+          patchMsgText(ghostId, `(clau is napping — status ${r.status})`);
           return;
         }
-        const d = (await r.json()) as {
+
+        // Parse the event-stream: lines of `event: X` + `data: Y` + blank.
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let sawFirstToken = false;
+        type DoneFrame = {
           response: string;
           interaction_id?: string;
+          mood_shift?: MoodShift;
+          reaction?: Reaction | null;
           creature?: { last_interaction_at?: string };
         };
-        // Advance the feed watermark past our just-sent row BEFORE the next
-        // poll fires — otherwise the poller races and echoes our own message.
-        const writtenAt = d.creature?.last_interaction_at;
-        if (writtenAt && writtenAt > sinceIsoRef.current) {
-          sinceIsoRef.current = writtenAt;
+        let doneFrame: DoneFrame | null = null;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buffer.indexOf("\n\n")) !== -1) {
+            const frame = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            let evt = "message";
+            let data = "";
+            for (const line of frame.split("\n")) {
+              if (line.startsWith("event: ")) evt = line.slice(7).trim();
+              else if (line.startsWith("data: ")) data += line.slice(6);
+            }
+            if (!data) continue;
+            let payload: unknown;
+            try { payload = JSON.parse(data); } catch { continue; }
+            if (evt === "token") {
+              const v = (payload as { v?: string }).v ?? "";
+              if (v) {
+                accumulated += v;
+                patchMsgText(ghostId, accumulated);
+                if (!sawFirstToken) {
+                  sawFirstToken = true;
+                  // Kick lip-sync the moment the first token lands —
+                  // keeps the mouth moving for ~1s then retriggers as
+                  // more tokens arrive.
+                  triggerLipSync(900);
+                }
+              }
+            } else if (evt === "done") {
+              doneFrame = payload as DoneFrame;
+            } else if (evt === "error") {
+              patchMsgText(ghostId, "(clau is napping — try again in a sec)");
+            }
+          }
         }
-        if (d.interaction_id) rememberSelfId(d.interaction_id);
-        push({ kind: "clau", t: d.response });
-        lastFeedMsgAt.current = Date.now();
+
+        setIsThinking(false);
+        if (doneFrame) {
+          // Authoritative text — overwrites any streamed chars (handles
+          // retry path where the retry returned different JSON than the
+          // originally-streamed tokens).
+          if (doneFrame.response) patchMsgText(ghostId, doneFrame.response);
+          const writtenAt = doneFrame.creature?.last_interaction_at;
+          if (writtenAt && writtenAt > sinceIsoRef.current) {
+            sinceIsoRef.current = writtenAt;
+          }
+          // Reaction + mood are dispatched centrally by the SSE "interaction"
+          // broadcast handler (fires for every viewer). Nothing to do here.
+        } else if (!accumulated) {
+          patchMsgText(ghostId, "…");
+        }
       } catch {
-        setMsgs((ms) => ms.filter((m) => m.t !== "clau is thinking…"));
-        push({ kind: "sys", t: "(offline — scripted fallback)" });
-        push({ kind: "clau", t: pickLine(personality, "idle") });
+        setIsThinking(false);
+        patchMsgText(ghostId, "(offline — clau will reply when the network comes back)");
       }
     },
-    [clau, personality, playAction, push, rememberSelfId],
+    [
+      clau,
+      playAction,
+      push,
+      patchMsgText,
+      triggerLipSync,
+      rememberSelfId,
+      postSlashAction,
+    ],
   );
 
   const quickCmds = ["/feed", "/play", "/pet", "/clean", "/walk", "/train", "/sleep"];
@@ -1326,9 +1748,9 @@ function Inner() {
             </div>
             <div style={{ display: "flex", gap: 6 }}>
               <span style={styles.pill}>{FORMS[form].label}</span>
-              <span style={styles.pill}>{clau.stage}</span>
+              <span style={styles.pill}>{serverStage ?? clau.stage}</span>
               <span style={styles.pill}>
-                day {Math.floor(clau.age / 24) + 1}
+                day {Math.floor((serverAgeHours ?? clau.age) / 24) + 1}
               </span>
               <button
                 onClick={toggleMute}
@@ -1400,7 +1822,14 @@ function Inner() {
               AGE {Math.floor(clau.age / 10)}
             </div>
 
-            <div style={styles.moodBadge}>
+            <div
+              style={{
+                ...styles.moodBadge,
+                color: MOODS[effectiveMood].vibe,
+                animation: "clau-mood-pop .55s ease-out",
+              }}
+              key={effectiveMood}
+            >
               <span
                 style={{
                   display: "inline-block",
@@ -1412,10 +1841,29 @@ function Inner() {
                   verticalAlign: "middle",
                 }}
               />
-              {MOODS[effectiveMood].label}
+              <span style={{ verticalAlign: "middle", color: CLAU.lcdInk }}>
+                {MOODS[effectiveMood].label}
+              </span>
+              {/* Heartbeat indicator — pops on every ambient beat (key change
+                  re-mounts the span so the keyframe animation restarts). */}
+              <span
+                key={beatCount}
+                style={{
+                  display: "inline-block",
+                  width: 6,
+                  height: 6,
+                  borderRadius: "50%",
+                  background: MOODS[effectiveMood].vibe,
+                  marginLeft: 8,
+                  verticalAlign: "middle",
+                  animation: "clau-heartdot 1.5s ease-in-out infinite",
+                }}
+                aria-label="ambient pulse"
+              />
             </div>
 
             <div
+              ref={spriteWrapperRef}
               style={{
                 position: "absolute",
                 inset: 0,
@@ -1435,6 +1883,10 @@ function Inner() {
                   effectiveMood === "cozy"
                 }
                 actionKind={action?.kind}
+                reactionBody={reactionBody}
+                expressionFace={pinnedFace ?? subFace}
+                eyeOffset={eyeOffset}
+                mouthOpen={mouthOpen}
               />
             </div>
 
@@ -1442,6 +1894,7 @@ function Inner() {
               mood={effectiveMood}
               action={action}
               onActionDone={clearAction}
+              burst={burstReq}
             />
 
             {ceremonyStageName && (
@@ -1452,10 +1905,22 @@ function Inner() {
             )}
 
             <div style={styles.statsRow}>
-              <span>HUN {Math.round(clau.stats.hunger)}</span>
-              <span>JOY {Math.round(clau.stats.joy)}</span>
-              <span>NRG {Math.round(clau.stats.energy)}</span>
-              <span>BND {Math.round(clau.stats.bond)}</span>
+              {([
+                ["HUN", clau.stats.hunger],
+                ["JOY", clau.stats.joy],
+                ["NRG", clau.stats.energy],
+                ["BND", clau.stats.bond],
+              ] as const).map(([label, raw]) => {
+                const v = Math.max(0, Math.min(100, Math.round(raw)));
+                return (
+                  <span
+                    key={label}
+                    style={v < 20 ? { color: "#C44E12", fontWeight: 700 } : undefined}
+                  >
+                    {label} {v}
+                  </span>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1534,15 +1999,22 @@ function Inner() {
           {msgs.map((m) => (
             <ChatRow key={m.id ?? m.t} m={m} />
           ))}
+          {isThinking && <TypingDots />}
         </div>
         <div style={styles.chatInputRow}>
           <input
-            style={styles.chatInput}
-            placeholder="say something… or type /help"
+            ref={chatInputRef}
+            style={{
+              ...styles.chatInput,
+              opacity: isThinking ? 0.55 : 1,
+              cursor: isThinking ? "wait" : "text",
+            }}
+            placeholder={isThinking ? "clau is thinking…" : "say something… or type /help"}
             value={input}
+            disabled={isThinking}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !isThinking) {
                 const v = input;
                 setInput("");
                 void run(v);
@@ -1550,14 +2022,20 @@ function Inner() {
             }}
           />
           <button
-            style={styles.sendBtn}
+            style={{
+              ...styles.sendBtn,
+              opacity: isThinking ? 0.5 : 1,
+              cursor: isThinking ? "wait" : "pointer",
+            }}
+            disabled={isThinking}
             onClick={() => {
+              if (isThinking) return;
               const v = input;
               setInput("");
               void run(v);
             }}
           >
-            send
+            {isThinking ? "…" : "send"}
           </button>
         </div>
       </div>

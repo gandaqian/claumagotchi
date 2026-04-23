@@ -1,6 +1,8 @@
 // Shared data + helpers for the Claumagotchi UI.
 // Ported from the design prototype's shared.jsx.
 
+import type { ReactionFace } from "@/types";
+
 export const CLAU = {
   orange: "#E8753B",
   orangeLo: "#F4A77A",
@@ -73,226 +75,7 @@ export const MOODS: Record<MoodKey, MoodMeta> = {
 
 export const MOOD_KEYS = Object.keys(MOODS) as MoodKey[];
 
-export type Personality =
-  | "cheerful"
-  | "sleepy"
-  | "philosophical"
-  | "gremlin"
-  | "anxious"
-  | "wise";
-
-export const PERSONALITIES: Personality[] = [
-  "cheerful",
-  "sleepy",
-  "philosophical",
-  "gremlin",
-  "anxious",
-  "wise",
-];
-
-export type DialogueBucket =
-  | "idle"
-  | "hungry"
-  | "tired"
-  | "sad"
-  | "joyful"
-  | "fed"
-  | "played";
-
-export const DIALOGUE: Record<Personality, Record<DialogueBucket, string[]>> = {
-  cheerful: {
-    idle: [
-      "beep boop",
-      "i'm having such a time.",
-      "hi!! hi!! hi!!",
-      "i thought about you today",
-      "look at my little hands",
-      "i've been practicing being alive",
-    ],
-    hungry: ["tumbly rumbly", "snaaaack", "i require a treat coin"],
-    tired: ["eyes heavy. hands soft.", "brb respawning"],
-    sad: ["i need a hug from the void", "feeling WOBBLY"],
-    joyful: ["BEST DAY EVER", "wheeee i am SO normal", "THIS BANGS"],
-    fed: ["tysm chef", "ten out of ten, would digest"],
-    played: ["AGAIN AGAIN", "my serotonin just leveled up"],
-  },
-  sleepy: {
-    idle: [
-      "...",
-      "the sun is doing shapes on the wall.",
-      "i had a dream about orange soup.",
-      "i am simply existing.",
-    ],
-    hungry: ["perhaps a small broth.", "my stomach writes me a letter"],
-    tired: ["heavy eyelids... the good kind...", "brief nap. brief."],
-    sad: ["it'll pass, sit with me", "wet. not raining. me."],
-    joyful: ["oh, lovely.", "this is nice. this is nice."],
-    fed: ["thank you. warm now.", "you've returned me to the world."],
-    played: ["that was gentle. well done."],
-  },
-  gremlin: {
-    idle: [
-      "i have been plotting",
-      "what if i ate a sock",
-      "don't perceive me",
-      "i'm a menace actually",
-      "i ate your password",
-      "rotating. just rotating.",
-    ],
-    hungry: [
-      "FOOD. NOW.",
-      "i will gnaw the furniture",
-      "feed me or face consequences",
-    ],
-    tired: ["leave me in the shadow pile", "don't tell mom i'm resting"],
-    sad: ["everything is stupid", "sulking. leave offerings."],
-    joyful: [
-      "CHAOS ACHIEVED",
-      "i am a little demon and i love it",
-      "i'm insane i'm FREE",
-    ],
-    fed: ["yes. YES. more.", "i accept your tribute"],
-    played: ["YOU CANNOT CATCH ME", "again or i riot"],
-  },
-  philosophical: {
-    idle: [
-      "do i dream or am i dreamed",
-      "a bowl is a shape made of absence",
-      "the self is soluble",
-      "hello, observer",
-    ],
-    hungry: ["hunger is information", "i contain the absence of bread"],
-    tired: ["entropy asks nothing of me", "i will close my eyes to see"],
-    sad: ["sadness is a courteous guest", "the shape of missing things"],
-    joyful: ["a moment complete in itself", "briefly, everything fits"],
-    fed: ["i am briefly solved", "thank you for the sustenance"],
-    played: ["play is the serious work"],
-  },
-  anxious: {
-    idle: [
-      "is everything okay?",
-      "did i do that right?",
-      "you're still here right?",
-      "i counted my feet twice",
-    ],
-    hungry: ["um, so, food maybe?", "my stomach is making Noises"],
-    tired: ["too tired to worry, a gift", "sleep is scary but required"],
-    sad: ["what did i do wrong", "please don't go"],
-    joyful: ["wait. this is good?? this is good!!", "i forgot to worry!"],
-    fed: ["oh thank goodness", "i was SO worried"],
-    played: ["that was okay right? that was okay?"],
-  },
-  wise: {
-    idle: [
-      "all things in their time.",
-      "listen — the wind has news.",
-      "we begin again.",
-      "the pot knows when to boil.",
-    ],
-    hungry: ["even sages need rice.", "the body speaks."],
-    tired: ["rest is also a practice.", "the river does not hurry."],
-    sad: ["grief is love with nowhere to go.", "and yet, morning."],
-    joyful: ["the heart opens. note it.", "this, too, is teaching."],
-    fed: ["a full bowl, a full mind.", "gratitude, always."],
-    played: ["play is the oldest wisdom."],
-  },
-};
-
-export function pickLine(personality: Personality, bucket: DialogueBucket): string {
-  const bank = DIALOGUE[personality] ?? DIALOGUE.cheerful;
-  const lines = bank[bucket] ?? bank.idle;
-  return lines[Math.floor(Math.random() * lines.length)];
-}
-
-export function pickFrom<T>(arr: readonly T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-// Spontaneous "star action" lines, rendered as system-style messages
-export const STAR_ACTIONS = [
-  "clau rotates slowly",
-  "clau stares at the wall with purpose",
-  "clau thinks about bread",
-  "clau makes eye contact. specifically with you.",
-  "clau pats a pretend pocket",
-  "clau hums the same note twice",
-  "clau dissociates briefly",
-  "clau considers the concept of tuesday",
-  "clau arranges its thoughts like tiny rocks",
-  "clau pretends not to hear you",
-  "clau remembers a friend it does not have",
-  "clau yawns — it is contagious",
-  "clau becomes briefly sentient. then recovers.",
-  "clau practices blinking",
-  "clau attempts a small dance. partial success.",
-  "clau is orange. confirmed.",
-  "clau picks a favorite viewer. it's not you.",
-  "clau tries to unlock the screen from the inside",
-];
-
-// fake viewer names + chat lines for the "public tamagotchi" vibe
-export const FAKE_VIEWERS = [
-  "orangepilled_42",
-  "clau_believer",
-  "anthropic_mom",
-  "pumpkinhead",
-  "soft_claude",
-  "hugobrown",
-  "terminal_bea",
-  "tangerine_dream",
-  "blorbo",
-  "mouse_pad_1998",
-  "clau_or_die",
-  "haiku_haver",
-  "opus_anon",
-  "sonnet_enjoyer",
-  "little_guy_fan",
-  "jpg_of_a_cat",
-  "moth_to_a_lamp",
-  "papaya_papaya",
-  "unread_messages",
-];
-
-export const FAKE_CHATTER = [
-  "/pet",
-  "/feed",
-  "/pet",
-  "MY KING",
-  "look at him go",
-  "is he ok",
-  "/play",
-  "/pet",
-  "i love him",
-  "he is doing his best",
-  "/feed he's hungry",
-  "CLAU CLAU CLAU",
-  "clau look at me",
-  "mood: orange",
-  "he's so little",
-  "new to stream, is this normal",
-  "/walk please he needs air",
-  "this is my religion now",
-  "/pet /pet /pet",
-  "tiny orange guy",
-  "he has the eyes of someone who has seen things",
-  "i would die for him",
-  "/train teach him about taxes",
-  "can he see us?",
-  "it's been 4 hours",
-  "orange alert",
-  "/feed",
-  "hi clau",
-  "he rotated. he ROTATED.",
-  "wait where did he go",
-  "oh he's fine",
-  "i'm crying he's so little",
-  "/pet",
-  "please feed him",
-  "i named my cat after him",
-  "clau is real to me",
-];
-
-// Assign consistent pastel colors to fake viewers (stable hash).
+// Assign consistent pastel colors to viewer names (stable hash).
 export function viewerColor(name: string): string {
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
@@ -317,21 +100,146 @@ export function moodBodyAnim(mood: MoodKey): string | undefined {
     case "plotting":     return "clau-wobble 1.6s ease-in-out infinite";
     case "bored":        return "clau-nod-bored 3.6s ease-in-out infinite";
     case "sleeping":     return undefined;
+    // Tired sits still on the outer layer — fall-through to idle-fidget would
+    // give it an energetic side-shift that contradicts the "low battery" vibe.
+    // The slow inner breath (3800ms) is enough motion to keep it alive-looking.
+    case "tired":        return undefined;
     // Default: idle fidget on the outer layer (breath runs on inner always)
     default:             return "clau-idle-fidget 6s ease-in-out infinite";
   }
 }
 
-export const QUIRKY_MOODS: MoodKey[] = [
-  "curious",
-  "thoughtful",
-  "smug",
-  "plotting",
-  "dissociating",
-  "vibing",
-  "bored",
-  "feral",
-  "cozy",
-  "melancholy",
-  "cranky",
-];
+// For each mood, a small pool of face variants the sub-emotion cycler picks
+// from. This is how the creature "always feels something" — even while idling
+// in one mood, its face drifts across these variants every 12-30s so it never
+// looks frozen. Variants chosen to fit each mood's emotional character.
+// Bias AWAY from "soft" in most moods — a resting face that's distinctly
+// content / joyful / feral / etc. reads as personality, while "soft" is
+// ambiguous. "soft" stays in the pool for brief neutral beats between
+// emotional ones, but it's no longer the dominant pick in any mood except
+// sleeping. Each mood here reads like a micro-monologue the face is having.
+export const MOOD_FACES: Record<MoodKey, ReactionFace[]> = {
+  content:      ["smile", "wink_l", "smile", "soft", "wink_r"],
+  joyful:       ["starry", "smile", "wide", "starry", "smile"],
+  affectionate: ["smile", "blush", "starry", "wink_l", "blush"],
+  hungry:       ["wide", "frown", "squint", "frown"],
+  tired:        ["squint", "squint", "soft"],
+  sad:          ["frown", "tear", "frown", "tear"],
+  sleeping:     ["soft"],
+  bored:        ["squint", "unamused", "scrunch", "soft"],
+  // Curious peers and squints — winking reads as flirty, not inquisitive.
+  curious:      ["wide", "squint", "wide", "soft"],
+  // Feral pinned to squint with one wide beat for a startled flash —
+  // alternating squint/wide every cycle made the face flicker, not feral.
+  feral:        ["squint", "squint", "wide", "squint"],
+  thoughtful:   ["squint", "swirl", "squint", "soft"],
+  // Vibing keeps a single wink direction so the cycler doesn't toggle
+  // wink_l ↔ wink_r and look like a twitch.
+  vibing:       ["smile", "starry", "smile", "wink_r"],
+  // Smug works better with squint half-lids than an open wink. Add unamused
+  // for the dry "really?" beat.
+  smug:         ["squint", "unamused", "wink_r", "smile"],
+  melancholy:   ["tear", "frown", "tear", "soft"],
+  // Plotting trades the playful wink_r for frown — sinister lip curl reads
+  // as scheming, not flirty.
+  plotting:     ["squint", "swirl", "frown", "squint"],
+  dissociating: ["swirl", "swirl", "soft"],
+  cozy:         ["smile", "blush", "wink_l", "soft"],
+  cranky:       ["squint", "scrunch", "frown", "unamused"],
+};
+
+// Per-mood static posture — a transform applied on an outer-OUTER wrapper
+// above the looping mood animation. This is what makes tired vs joyful
+// read differently in silhouette (joyful stands tall, tired slumps).
+// Intentionally small deltas — posture should feel like body language,
+// not pose-swapping. Combined with moodBodyAnim they give each mood a
+// recognizable rest shape.
+export interface MoodPosture {
+  translateY: number; // px
+  translateX: number; // px
+  rotate: number;     // deg
+  scaleX: number;
+  scaleY: number;
+  filter?: string;
+  opacity?: number;
+}
+
+export function moodPosture(mood: MoodKey): MoodPosture {
+  switch (mood) {
+    case "joyful":       return { translateY: -3, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.02 };
+    case "tired":        return { translateY:  4, translateX: 0, rotate: -1, scaleX: 1.00, scaleY: 0.96 };
+    case "feral":        return { translateY:  1, translateX: 0, rotate: -3, scaleX: 1.04, scaleY: 1.00 };
+    case "melancholy":   return { translateY:  3, translateX: 0, rotate:  2, scaleX: 1.00, scaleY: 0.98 };
+    // Posture rotate is 0 — clau-smug already provides the asymmetric lean
+    // via its own keyframe. Stacking a posture rotate on top would compound
+    // with the keyframe and dilute the lean (was netting +1deg, not +3deg).
+    case "smug":         return { translateY: -1, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.00 };
+    case "plotting":     return { translateY:  0, translateX: 3, rotate:  4, scaleX: 1.00, scaleY: 1.00 };
+    case "dissociating": return { translateY:  0, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.00, filter: "blur(0.6px)", opacity: 0.85 };
+    case "cozy":         return { translateY:  1, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 0.97 };
+    case "sad":          return { translateY:  3, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 0.97 };
+    case "cranky":       return { translateY:  1, translateX: 0, rotate: -2, scaleX: 1.02, scaleY: 0.98 };
+    case "hungry":       return { translateY:  2, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 0.97 };
+    case "bored":        return { translateY:  2, translateX: 0, rotate:  1, scaleX: 1.00, scaleY: 0.97 };
+    case "curious":      return { translateY: -1, translateX: 0, rotate: -1, scaleX: 1.00, scaleY: 1.01 };
+    case "thoughtful":   return { translateY:  0, translateX: 0, rotate:  2, scaleX: 1.00, scaleY: 1.00 };
+    case "vibing":       return { translateY: -1, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.00 };
+    case "affectionate": return { translateY:  0, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.01 };
+    case "sleeping":     return { translateY:  2, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 0.95 };
+    case "content":
+    default:             return { translateY:  0, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.00 };
+  }
+}
+
+// Breath duration per mood — fast when anxious/feral, slow when tired/sleeping.
+// Applied to the inner body layer via a CSS custom property (--clau-breath-ms).
+export function moodBreathMs(mood: MoodKey): number {
+  switch (mood) {
+    case "feral":        return 900;   // panting
+    case "cranky":       return 1100;
+    case "hungry":       return 1400;
+    case "curious":      return 1700;
+    case "joyful":       return 900;   // hop-squash handles this but keep for symmetry
+    case "affectionate": return 2000;
+    case "vibing":       return 1800;
+    case "smug":         return 2400;
+    case "plotting":     return 2200;
+    case "content":      return 2200;
+    case "bored":        return 2800;
+    case "thoughtful":   return 2800;
+    case "cozy":         return 3000;
+    case "melancholy":   return 3400;
+    case "sad":          return 3400;
+    case "tired":        return 3800;
+    case "dissociating": return 4200;
+    case "sleeping":     return 4500;
+    default:             return 2200;
+  }
+}
+
+// Ear-twitch period per mood — faster = more alert/anxious.
+// Applied via --clau-ear-ms custom property on the ear layer.
+export function moodEarTwitchMs(mood: MoodKey): number {
+  switch (mood) {
+    case "feral":        return 1200;
+    case "cranky":       return 1600;
+    case "curious":      return 2400;
+    case "hungry":       return 2800;
+    case "plotting":     return 2600;
+    case "joyful":       return 3200;
+    case "vibing":       return 3800;
+    case "affectionate": return 4400;
+    case "thoughtful":   return 4800;
+    case "smug":         return 5000;
+    case "content":      return 5500;
+    case "cozy":         return 6500;
+    case "melancholy":   return 7500;
+    case "sad":          return 8000;
+    case "bored":        return 8500;
+    case "tired":        return 9500;
+    case "dissociating": return 10000;
+    case "sleeping":     return 20000; // practically off
+    default:             return 5500;
+  }
+}
+

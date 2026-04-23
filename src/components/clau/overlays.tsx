@@ -1,9 +1,12 @@
 // Emotion overlays + slash-command action animations for the LCD.
 // Ported from the design prototype's shared.jsx.
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { MoodKey } from "./data";
+import type { ReactionParticle } from "@/types";
+
+const BURST_DURATION_MS = 1500;
 
 interface IconProps { style: CSSProperties; color?: string }
 
@@ -175,16 +178,184 @@ function MusicNote({ style }: IconProps) {
 
 interface Center { x: number; y: number }
 
+export interface BurstRequest { particle: ReactionParticle; id: number }
+
+// Renders a one-shot particle burst additively on top of the ambient mood
+// overlay. Parent bumps `burst.id` to trigger a new burst; the overlay keeps
+// the burst rendered for BURST_DURATION_MS then clears itself.
+function renderBurst(particle: ReactionParticle, cx: number, cy: number): ReactNode[] {
+  const base: CSSProperties = { position: "absolute", pointerEvents: "none" };
+  const nodes: ReactNode[] = [];
+  const key = (k: string) => `burst-${particle}-${k}`;
+  switch (particle) {
+    case "hearts":
+      for (let i = 0; i < 3; i++) {
+        const dx = (i - 1) * 22;
+        nodes.push(
+          <Heart
+            key={key(`h${i}`)}
+            style={{
+              ...base,
+              left: cx - 10 + dx,
+              top: cy - 30,
+              width: 20,
+              height: 18,
+              ["--dx" as string]: `${dx * 0.6}px`,
+              animation: "clau-heart 1.4s ease-out forwards",
+              animationDelay: `${i * 0.08}s`,
+            }}
+          />,
+        );
+      }
+      break;
+    case "sparks":
+      for (let i = 0; i < 5; i++) {
+        const angle = (i / 5) * Math.PI * 2;
+        const dx = Math.cos(angle) * 70;
+        const dy = Math.sin(angle) * 50 - 20;
+        nodes.push(
+          <Spark
+            key={key(`s${i}`)}
+            style={{
+              ...base,
+              left: cx + dx - 9,
+              top: cy + dy - 9,
+              width: 18,
+              height: 18,
+              animation: "clau-float 1.2s ease-out forwards",
+              animationDelay: `${i * 0.04}s`,
+            }}
+          />,
+        );
+      }
+      break;
+    case "confetti": {
+      const colors = ["#ffd93b", "#ff6b8a", "#6fb5ff", "#8ee47a", "#E8753B"];
+      for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        const dx = Math.cos(angle) * (50 + (i % 2) * 25);
+        const dy = Math.sin(angle) * (40 + (i % 2) * 20) - 30;
+        const size = 10 + (i % 3) * 3;
+        nodes.push(
+          <Spark
+            key={key(`c${i}`)}
+            color={colors[i % colors.length]}
+            style={{
+              ...base,
+              left: cx + dx - size / 2,
+              top: cy + dy - size / 2,
+              width: size,
+              height: size,
+              animation: "clau-float 1.3s ease-out forwards",
+              animationDelay: `${i * 0.03}s`,
+            }}
+          />,
+        );
+      }
+      break;
+    }
+    case "question_marks":
+      for (let i = 0; i < 3; i++) {
+        nodes.push(
+          <ThoughtBubble
+            key={key(`q${i}`)}
+            text="?"
+            style={{
+              ...base,
+              left: cx + 40 + i * 8,
+              top: cy - 120 - i * 10,
+              opacity: 1 - i * 0.2,
+              animation: "clau-float 1.4s ease-out forwards",
+              animationDelay: `${i * 0.1}s`,
+            }}
+          />,
+        );
+      }
+      break;
+    case "exclaim":
+      nodes.push(
+        <ThoughtBubble
+          key={key("e")}
+          text="!"
+          style={{
+            ...base,
+            left: cx + 30,
+            top: cy - 130,
+            animation: "clau-heart 1.2s ease-out forwards",
+          }}
+        />,
+      );
+      nodes.push(
+        <Spark
+          key={key("eb")}
+          style={{
+            ...base,
+            left: cx - 40,
+            top: cy - 100,
+            width: 14,
+            height: 14,
+            animation: "clau-float 1.1s ease-out forwards",
+            animationDelay: "0.05s",
+          }}
+        />,
+      );
+      break;
+    case "zzz":
+      for (let i = 0; i < 2; i++) {
+        nodes.push(
+          <div
+            key={key(`z${i}`)}
+            style={{
+              ...base,
+              left: cx + 40 + i * 14,
+              top: cy - 60 - i * 20,
+              fontFamily: "'VT323',monospace",
+              fontSize: 24 + i * 4,
+              color: "#2e3a1f",
+              animation: "clau-zzz 1.4s ease-in-out forwards",
+              animationDelay: `${i * 0.15}s`,
+            }}
+          >
+            z
+          </div>,
+        );
+      }
+      break;
+  }
+  return nodes;
+}
+
 // Mood-driven particles that float around the pet.
 export function EmotionOverlay({
   mood,
   center,
-}: { mood: MoodKey; center: Center }) {
+  burst,
+}: { mood: MoodKey; center: Center; burst?: BurstRequest | null }) {
   const base: CSSProperties = { position: "absolute", pointerEvents: "none" };
   const cx = center.x;
   const cy = center.y;
   const spriteRadius = 120;
   const items: ReactNode[] = [];
+
+  // Active burst: sync to incoming `burst.id` and auto-clear after duration.
+  // Rendering the burst as a separate render pass (not mixed into ambient
+  // items) keeps the two channels independent so a mood change doesn't
+  // interrupt a mid-flight burst.
+  const [activeBurst, setActiveBurst] = useState<BurstRequest | null>(null);
+  // Depend on primitive id + particle, not the prop object — otherwise a
+  // memoized-but-identity-changed parent render would re-fire the burst timer
+  // spuriously. id is monotonic and unique per burst.
+  const burstId = burst?.id;
+  const burstParticle = burst?.particle;
+  useEffect(() => {
+    if (burstId === undefined || !burstParticle) return;
+    setActiveBurst({ id: burstId, particle: burstParticle });
+    const t = setTimeout(
+      () => setActiveBurst((cur) => (cur?.id === burstId ? null : cur)),
+      BURST_DURATION_MS,
+    );
+    return () => clearTimeout(t);
+  }, [burstId, burstParticle]);
 
   if (mood === "joyful") {
     for (let i = 0; i < 4; i++) {
@@ -563,7 +734,14 @@ export function EmotionOverlay({
     );
   }
 
-  return <>{items}</>;
+  const burstNodes = activeBurst ? renderBurst(activeBurst.particle, cx, cy) : null;
+
+  return (
+    <>
+      {items}
+      {burstNodes}
+    </>
+  );
 }
 
 export type ActionKind =
