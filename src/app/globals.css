@@ -245,6 +245,14 @@ html, body {
 @keyframes clau-vitals-tip   { 0%,100%{opacity:1} 50%{opacity:.35} }
 @keyframes clau-vitals-flash { 0%,100%{background:transparent} 50%{background:rgba(232,117,59,.18)} }
 
+/* Class-based critical flash so a stat oscillating around the 20 threshold
+   doesn't cancel-and-restart the animation (inline `animation:` strings
+   toggle the property off/on, which retriggers from 0%). className
+   toggling keeps the timeline continuous. */
+.clau-vitals-bar.is-critical {
+  animation: clau-vitals-flash 0.85s steps(2) infinite;
+}
+
 /* Action body anims — replace mood outer anim while an action is active.
    All use transform only; inner breath/squash keeps running beneath these. */
 @keyframes clau-body-chew        { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-3px,6px)} 50%{transform:translate(0,2px)} 75%{transform:translate(3px,6px)} }

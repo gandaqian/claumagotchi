@@ -820,7 +820,7 @@ const styles: Record<string, CSSProperties> = {
   },
   statsRow: {
     position: "absolute",
-    bottom: 12,
+    bottom: 16,
     left: 16,
     right: 16,
     display: "flex",
@@ -859,9 +859,9 @@ const styles: Record<string, CSSProperties> = {
   statBar: {
     display: "grid",
     gridTemplateColumns: "repeat(10, 1fr)",
-    gap: 2,
+    gap: 1,
     padding: 1,
-    border: `1.5px solid ${CLAU.lcdInk}`,
+    border: `1px solid ${CLAU.lcdInk}`,
     background: "rgba(46,58,31,.08)",
     borderRadius: 2,
     height: 9,
@@ -870,7 +870,7 @@ const styles: Record<string, CSSProperties> = {
   statSeg: { boxSizing: "border-box" },
   statSegFilled: { background: CLAU.lcdInk },
   statSegEmpty: {
-    border: "1px dashed rgba(46,58,31,.35)",
+    border: "1px solid rgba(46,58,31,.45)",
     background: "transparent",
   },
   bottomBar: {
@@ -983,20 +983,16 @@ function IconEnergy({ size = 11 }: { size?: number }) {
 }
 
 function IconJoy({ size = 11 }: { size?: number }) {
+  // ":D" silhouette: two 2x2 eye blocks + three-row U-shape mouth. The extra
+  // bottom row brings ink weight in line with IconHunger/Energy/Bond so the
+  // face doesn't read as anemic next to its peers at 11px.
   return (
     <svg width={size} height={size} viewBox="0 0 8 8" shapeRendering="crispEdges" fill={CLAU.lcdInk}>
-      <rect x="2" y="0" width="4" height="1" />
-      <rect x="1" y="1" width="6" height="1" />
-      <rect x="0" y="2" width="8" height="1" />
-      <rect x="0" y="3" width="2" height="1" />
-      <rect x="3" y="3" width="2" height="1" />
-      <rect x="6" y="3" width="2" height="1" />
-      <rect x="0" y="4" width="8" height="1" />
+      <rect x="1" y="1" width="2" height="2" />
+      <rect x="5" y="1" width="2" height="2" />
       <rect x="0" y="5" width="1" height="1" />
-      <rect x="2" y="5" width="4" height="1" />
       <rect x="7" y="5" width="1" height="1" />
-      <rect x="1" y="6" width="1" height="1" />
-      <rect x="6" y="6" width="1" height="1" />
+      <rect x="1" y="6" width="6" height="1" />
       <rect x="2" y="7" width="4" height="1" />
     </svg>
   );
@@ -1026,6 +1022,8 @@ const VITALS: {
   { key: "bond",   label: "BND", Icon: IconBond },
 ];
 
+const SEG_INDICES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+
 function VitalsHUD({ stats }: { stats: Stats }) {
   return (
     <div style={styles.statsRow}>
@@ -1034,22 +1032,19 @@ function VitalsHUD({ stats }: { stats: Stats }) {
         const filled = Math.round(v / 10);
         const critical = v < 20;
         return (
-          <div
-            key={key}
-            style={{
-              ...styles.statCard,
-              animation: critical
-                ? "clau-vitals-flash 0.9s steps(2) infinite"
-                : undefined,
-            }}
-          >
+          <div key={key} style={styles.statCard}>
             <div style={styles.statHead}>
               <span style={styles.statIcon}><Icon size={11} /></span>
               <span style={styles.statLabel}>{label}</span>
               <span style={styles.statValue}>{String(v).padStart(2, "0")}</span>
             </div>
-            <div style={styles.statBar}>
-              {Array.from({ length: 10 }).map((_, i) => {
+            <div
+              className={
+                critical ? "clau-vitals-bar is-critical" : "clau-vitals-bar"
+              }
+              style={styles.statBar}
+            >
+              {SEG_INDICES.map((i) => {
                 const isFilled = i < filled;
                 const isTip = i === filled - 1 && filled > 0 && filled < 10;
                 return (
@@ -1577,13 +1572,12 @@ function Inner() {
             const msgText = it.message ?? `[${it.action_type}]`;
             push({ kind: "viewer", name, color: viewerColor(name), t: msgText });
           }
-          // Self-sent TALK actions stream their reply live through the
-          // POST body (ghost bubble gets appended as tokens arrive). Don't
-          // double-render the clau bubble from the SSE broadcast echo.
-          // Slash actions (feed/play/…) don't stream client-side, so their
-          // reply still comes through here.
-          const selfTalkStreamed = isSelf && it.action_type === "talk";
-          if (it.creature_response && !selfTalkStreamed) {
+          // All self-sent interactions (talk AND slash actions) stream
+          // their reply live through the POST body — the ghost bubble gets
+          // appended as tokens arrive. Suppress the SSE echo's clau bubble
+          // so we don't double-render. Other viewers still receive the
+          // creature_response through this path as the atomic reply.
+          if (it.creature_response && !isSelf) {
             push({ kind: "clau", t: it.creature_response });
           }
           // Reaction + mood dispatch — applies to ALL viewers (including the
@@ -1666,23 +1660,105 @@ function Inner() {
   // Fire-and-forget POST that lets the AI react to a slash action. Reply
   // arrives via SSE; we don't await it. Mints a UUID and pre-registers it
   // so the SSE handler skips the viewer-echo line for our own action.
+  // Shared streaming-interact runner. Used by BOTH talk (typed chat) and
+  // slash actions (/feed, /play, etc.). Inserts a ghost CLAU bubble on
+  // send, flips isThinking, reads the SSE response body, appends tokens
+  // into the ghost as they arrive, and finalizes on the `done` frame.
+  // The SSE-broadcast echo's creature_response is suppressed for self-sent
+  // rows so we never double-render (see the stream handler above).
+  const streamInteract = useCallback(
+    async (action: "talk" | "feed" | "play" | "pet" | "clean" | "walk" | "train", message?: string) => {
+      const interaction_id = crypto.randomUUID();
+      rememberSelfId(interaction_id);
+      setIsThinking(true);
+      const ghostId = push({ kind: "clau", t: "" });
+      let accumulated = "";
+      let sawFirstToken = false;
+      type DoneFrame = {
+        response: string;
+        interaction_id?: string;
+        mood_shift?: MoodShift;
+        reaction?: Reaction | null;
+        creature?: { last_interaction_at?: string };
+      };
+      let doneFrame: DoneFrame | null = null;
+
+      try {
+        const r = await fetch("/api/interact", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action,
+            message,
+            visitor_name: visitorNameRef.current || "anonymous",
+            interaction_id,
+          }),
+        });
+        if (!r.ok || !r.body) {
+          setIsThinking(false);
+          patchMsgText(ghostId, `(clau is napping — status ${r.status})`);
+          return;
+        }
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buffer.indexOf("\n\n")) !== -1) {
+            const frame = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            let evt = "message";
+            let data = "";
+            for (const line of frame.split("\n")) {
+              if (line.startsWith("event: ")) evt = line.slice(7).trim();
+              else if (line.startsWith("data: ")) data += line.slice(6);
+            }
+            if (!data) continue;
+            let payload: unknown;
+            try { payload = JSON.parse(data); } catch { continue; }
+            if (evt === "token") {
+              const v = (payload as { v?: string }).v ?? "";
+              if (v) {
+                accumulated += v;
+                patchMsgText(ghostId, accumulated);
+                if (!sawFirstToken) {
+                  sawFirstToken = true;
+                  triggerLipSync(900);
+                }
+              }
+            } else if (evt === "done") {
+              doneFrame = payload as DoneFrame;
+            } else if (evt === "error") {
+              patchMsgText(ghostId, "(clau is napping — try again in a sec)");
+            }
+          }
+        }
+        setIsThinking(false);
+        if (doneFrame) {
+          if (doneFrame.response) patchMsgText(ghostId, doneFrame.response);
+          const writtenAt = doneFrame.creature?.last_interaction_at;
+          if (writtenAt && writtenAt > sinceIsoRef.current) {
+            sinceIsoRef.current = writtenAt;
+          }
+        } else if (!accumulated) {
+          patchMsgText(ghostId, "…");
+        }
+      } catch {
+        setIsThinking(false);
+        patchMsgText(ghostId, "(offline — clau will reply when the network comes back)");
+      }
+    },
+    [push, patchMsgText, rememberSelfId, triggerLipSync],
+  );
+
   const postSlashAction = useCallback(
     (action: "feed" | "play" | "pet" | "clean" | "walk" | "train") => {
-      const id = crypto.randomUUID();
-      rememberSelfId(id);
-      void fetch("/api/interact", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          action,
-          visitor_name: visitorNameRef.current || "anonymous",
-          interaction_id: id,
-        }),
-      }).catch(() => {
-        // best-effort — if it fails, the local animation already played
-      });
+      void streamInteract(action);
     },
-    [rememberSelfId],
+    [streamInteract],
   );
 
   const run = useCallback(
@@ -1736,6 +1812,9 @@ function Inner() {
         } else if (verb === "wake") {
           if (clau.sleeping) clau.toggleSleep();
           playAction("wake", 1800);
+          // Pop eyes WIDE open synced to the alarm peak (~300ms after start)
+          // so the creature visibly snaps awake instead of staying sleepy-eyed.
+          setTimeout(() => triggerFace("wide", 1200), 300);
         } else if (actMap[verb]) {
           const mapped = actMap[verb];
           clau.act(mapped);
@@ -1749,117 +1828,23 @@ function Inner() {
         return;
       }
 
-      // Plain chat → POST /api/interact, response streams back as SSE.
-      // Ghost bubble is inserted immediately so the user sees something
-      // happen; tokens append to it as they arrive. Final `done` frame
-      // carries the authoritative state (creature stats, reaction, mood).
+      // Plain chat → POST /api/interact, response streams back as SSE
+      // via the shared streamInteract helper. Handles ghost bubble,
+      // isThinking flag, token patching, lip-sync, and done-frame merge.
+      // Dispatch the "chat" overlay immediately (typing-dots bubble) as a
+      // user-perceptible "clau is composing" affordance — fires before the
+      // API roundtrip resolves. playAction handles the chat sound too.
       clau.act("chat");
-      playSound("chat");
-      setIsThinking(true);
-      const interaction_id = crypto.randomUUID();
-      rememberSelfId(interaction_id);
-      // Ghost CLAU bubble — empty text until the first token lands. No
-      // lip-sync fires yet (length 0). Tokens patch it in place.
-      const ghostId = push({ kind: "clau", t: "" });
-      let accumulated = "";
-
-      try {
-        const r = await fetch("/api/interact", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            action: "talk",
-            message: cmd,
-            visitor_name: visitorNameRef.current || "anonymous",
-            interaction_id,
-          }),
-        });
-        if (!r.ok || !r.body) {
-          setIsThinking(false);
-          patchMsgText(ghostId, `(clau is napping — status ${r.status})`);
-          return;
-        }
-
-        // Parse the event-stream: lines of `event: X` + `data: Y` + blank.
-        const reader = r.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let sawFirstToken = false;
-        type DoneFrame = {
-          response: string;
-          interaction_id?: string;
-          mood_shift?: MoodShift;
-          reaction?: Reaction | null;
-          creature?: { last_interaction_at?: string };
-        };
-        let doneFrame: DoneFrame | null = null;
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let idx: number;
-          while ((idx = buffer.indexOf("\n\n")) !== -1) {
-            const frame = buffer.slice(0, idx);
-            buffer = buffer.slice(idx + 2);
-            let evt = "message";
-            let data = "";
-            for (const line of frame.split("\n")) {
-              if (line.startsWith("event: ")) evt = line.slice(7).trim();
-              else if (line.startsWith("data: ")) data += line.slice(6);
-            }
-            if (!data) continue;
-            let payload: unknown;
-            try { payload = JSON.parse(data); } catch { continue; }
-            if (evt === "token") {
-              const v = (payload as { v?: string }).v ?? "";
-              if (v) {
-                accumulated += v;
-                patchMsgText(ghostId, accumulated);
-                if (!sawFirstToken) {
-                  sawFirstToken = true;
-                  // Kick lip-sync the moment the first token lands —
-                  // keeps the mouth moving for ~1s then retriggers as
-                  // more tokens arrive.
-                  triggerLipSync(900);
-                }
-              }
-            } else if (evt === "done") {
-              doneFrame = payload as DoneFrame;
-            } else if (evt === "error") {
-              patchMsgText(ghostId, "(clau is napping — try again in a sec)");
-            }
-          }
-        }
-
-        setIsThinking(false);
-        if (doneFrame) {
-          // Authoritative text — overwrites any streamed chars (handles
-          // retry path where the retry returned different JSON than the
-          // originally-streamed tokens).
-          if (doneFrame.response) patchMsgText(ghostId, doneFrame.response);
-          const writtenAt = doneFrame.creature?.last_interaction_at;
-          if (writtenAt && writtenAt > sinceIsoRef.current) {
-            sinceIsoRef.current = writtenAt;
-          }
-          // Reaction + mood are dispatched centrally by the SSE "interaction"
-          // broadcast handler (fires for every viewer). Nothing to do here.
-        } else if (!accumulated) {
-          patchMsgText(ghostId, "…");
-        }
-      } catch {
-        setIsThinking(false);
-        patchMsgText(ghostId, "(offline — clau will reply when the network comes back)");
-      }
+      playAction("chat", 1800);
+      await streamInteract("talk", cmd);
     },
     [
       clau,
       playAction,
       push,
-      patchMsgText,
-      triggerLipSync,
-      rememberSelfId,
+      streamInteract,
       postSlashAction,
+      triggerFace,
     ],
   );
 
