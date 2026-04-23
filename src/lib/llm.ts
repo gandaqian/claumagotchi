@@ -40,12 +40,12 @@ export interface CallLLMOpts {
 // Mock responses used when MINIMAX_API_KEY is unset, so devs can poke at the
 // UI without a key. Cycles through the list deterministically.
 const INTERACT_STUBS: string[] = [
-  `{"response":"ooo hello friend, i am vibrating slightly","mood_shift":"happier","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":1}}`,
-  `{"response":"my soul is an onion and nobody understands","mood_shift":"more_chaotic","learned_something":"onions have layers","personality_deltas":{"curious":0,"humorous":0,"philosophical":2,"chaotic":2,"affectionate":0}}`,
-  `{"response":"please do not poke. i am fragile and also unreasonable.","mood_shift":"sadder","learned_something":null,"personality_deltas":{"curious":0,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":-1}}`,
-  `{"response":"i thought i felt something profound. it was gas.","mood_shift":"none","learned_something":"gas is humbling","personality_deltas":{"curious":0,"humorous":2,"philosophical":-1,"chaotic":0,"affectionate":0}}`,
-  `{"response":"you are my ninth favorite human today","mood_shift":"more_excited","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":2}}`,
-  `{"response":"the word 'squelch' has entered me and will not leave","mood_shift":"more_excited","learned_something":"the word 'squelch'","personality_deltas":{"curious":2,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":0}}`,
+  `{"response":"ooo hello friend, i am vibrating slightly","mood_shift":"happier","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":1},"reaction":{"face":"starry","body":"hop","particles":"sparks","sound":"chirp"}}`,
+  `{"response":"my soul is an onion and nobody understands","mood_shift":"more_chaotic","learned_something":"onions have layers","personality_deltas":{"curious":0,"humorous":0,"philosophical":2,"chaotic":2,"affectionate":0},"reaction":{"face":"swirl","body":"spin","particles":"question_marks","sound":"sigh"}}`,
+  `{"response":"please do not poke. i am fragile and also unreasonable.","mood_shift":"sadder","learned_something":null,"personality_deltas":{"curious":0,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":-1},"reaction":{"face":"tear","body":"shiver","particles":null,"sound":"sigh"}}`,
+  `{"response":"i thought i felt something profound. it was gas.","mood_shift":"none","learned_something":"gas is humbling","personality_deltas":{"curious":0,"humorous":2,"philosophical":-1,"chaotic":0,"affectionate":0},"reaction":{"face":"wide","body":"bow","particles":"exclaim","sound":"gasp"}}`,
+  `{"response":"you are my ninth favorite human today","mood_shift":"more_excited","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":2},"reaction":{"face":"wink_l","body":"nuzzle","particles":"hearts","sound":"purr"}}`,
+  `{"response":"the word 'squelch' has entered me and will not leave","mood_shift":"more_excited","learned_something":"the word 'squelch'","personality_deltas":{"curious":2,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":0},"reaction":{"face":"smile","body":"wiggle","particles":"confetti","sound":"giggle"}}`,
 ];
 
 const REFLECT_STUB = `# CLAUMAGOTCHI — SOUL
@@ -103,11 +103,13 @@ export async function callLLM(opts: CallLLMOpts): Promise<string> {
     system,
     user,
     mode,
-    // M2.7 is a reasoning model and burns ~30-300 tokens on <think> before
-    // producing the reply, so we leave much more headroom than the raw reply
-    // needs. Interact replies are 1–3 sentences; 1500 covers reasoning + JSON.
-    // Reflect rewrites the full SOUL and needs the full 2048 cap.
-    maxTokens = mode === "reflect" ? 2048 : 1500,
+    // M2.x are reasoning models and burn ~50-300 tokens on <think> before
+    // producing the reply. Interact replies are 1–3 sentences. 900 covers
+    // the common case (reasoning + JSON reply) while still cutting a good
+    // chunk of runway off the old 1500 budget that the model was eagerly
+    // filling with over-thinking. Reflect rewrites the full SOUL — still
+    // needs the 2048 cap.
+    maxTokens = mode === "reflect" ? 2048 : 900,
     // MiniMax accepts temperature in (0, 1]. Zero is rejected. 0.7 is a
     // reasonable "creative but coherent" default for a creature.
     temperature = 0.7,
@@ -145,4 +147,60 @@ export async function callLLM(opts: CallLLMOpts): Promise<string> {
     "[llm] empty or non-string content — returning empty string; downstream will fall back",
   );
   return "";
+}
+
+// Streaming variant for /api/interact. Emits raw content chunks as they
+// arrive. Consumer is responsible for stripping <think> blocks and
+// extracting the JSON `response` field — we don't do it here because the
+// streaming JSON extractor is state-machine-ish and belongs on the route.
+export interface StreamChunk {
+  // Raw delta content from the model (may include <think>, JSON, etc.).
+  delta: string;
+}
+
+export async function* callLLMStream(
+  opts: CallLLMOpts,
+): AsyncGenerator<StreamChunk, string, void> {
+  const {
+    system,
+    user,
+    mode,
+    maxTokens = mode === "reflect" ? 2048 : 900,
+    temperature = 0.7,
+  } = opts;
+
+  if (!process.env.MINIMAX_API_KEY) {
+    // Mock mode: chunk the stub into ~12-char pieces so dev-UI gets the same
+    // streaming feel as production.
+    const full = mockResponse(mode);
+    for (let i = 0; i < full.length; i += 12) {
+      yield { delta: full.slice(i, i + 12) };
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    return full;
+  }
+
+  const client = getLLM();
+  const model = mode === "reflect" ? MODELS.reflect : MODELS.fast;
+
+  const stream = await client.chat.completions.create({
+    model,
+    max_completion_tokens: maxTokens,
+    temperature,
+    stream: true,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+  });
+
+  let full = "";
+  for await (const chunk of stream) {
+    const delta = chunk.choices?.[0]?.delta?.content ?? "";
+    if (typeof delta === "string" && delta.length > 0) {
+      full += delta;
+      yield { delta };
+    }
+  }
+  return full;
 }

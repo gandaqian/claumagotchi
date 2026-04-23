@@ -113,6 +113,10 @@ export interface Reaction {
 
 export interface CreatureResponsePayload {
   response: string;
+  // Absolute mood the LLM picks for its reply. When present, server uses it
+  // directly and skips applyMoodShift. Keeps interaction + ambient on one
+  // mood vocabulary so the client doesn't have to map deltas.
+  mood?: AmbientMood | null;
   mood_shift: MoodShift;
   learned_something: string | null;
   personality_deltas: PersonalityTraits;

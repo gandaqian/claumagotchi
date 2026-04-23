@@ -67,20 +67,6 @@ function migrate(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_interactions_created_at
       ON interactions (created_at DESC);
 
-    -- FTS5 virtual table for memory recall. External-content mode: the FTS
-    -- table is a searchable index over the real interactions table and is
-    -- kept in sync by the trigger below. This gives us keyword recall during
-    -- reflection with zero extra deps (better-sqlite3 bundles FTS5).
-    CREATE VIRTUAL TABLE IF NOT EXISTS interactions_fts USING fts5(
-      message, creature_response, visitor_name,
-      content='interactions', content_rowid='rowid'
-    );
-
-    CREATE TRIGGER IF NOT EXISTS interactions_ai AFTER INSERT ON interactions BEGIN
-      INSERT INTO interactions_fts(rowid, message, creature_response, visitor_name)
-      VALUES (new.rowid, new.message, new.creature_response, new.visitor_name);
-    END;
-
     -- Dreams: sleep/consolidation output. Sidecar to the SOUL — dreams don't
     -- directly edit personality_document; they flow into reflection on the
     -- next 30-interaction tick. Two phases per sleep: 'consolidation' (a
@@ -99,22 +85,14 @@ function migrate(db: Database.Database) {
       ON dreams (created_at DESC);
   `);
 
-  // One-time backfill of the FTS index for DBs that existed before the index
-  // did. Cheap safety net; idempotent because we only backfill when empty.
-  const ftsCount = db
-    .prepare("SELECT COUNT(*) AS c FROM interactions_fts")
-    .get() as { c: number };
-  if (ftsCount.c === 0) {
-    const interactionsCount = db
-      .prepare("SELECT COUNT(*) AS c FROM interactions")
-      .get() as { c: number };
-    if (interactionsCount.c > 0) {
-      db.exec(`
-        INSERT INTO interactions_fts(rowid, message, creature_response, visitor_name)
-        SELECT rowid, message, creature_response, visitor_name FROM interactions;
-      `);
-    }
-  }
+  // Drop the legacy FTS5 artifacts from DBs that predate the Hindsight swap.
+  // Semantic recall now lives in Hindsight; the virtual table and its trigger
+  // are dead weight that would otherwise keep writing to a shadow index on
+  // every interaction insert. Safe to run unconditionally.
+  db.exec(`
+    DROP TRIGGER IF EXISTS interactions_ai;
+    DROP TABLE IF EXISTS interactions_fts;
+  `);
 }
 
 function readSeedSoul(): string {
@@ -265,41 +243,6 @@ export function getInteractionsSince(
     )
     .all(sinceIso, limit) as Interaction[];
   return rows;
-}
-
-// FTS5 recall: returns older interactions whose message/response/visitor
-// matches any of the given keywords. Used by reflection to pull in "echoes"
-// beyond the last-30 recency window — this is what lets the creature still
-// remember Marco on day 30.
-//
-// `query` is passed through with each term OR'd together. We quote-wrap each
-// term to neutralize FTS5 operator characters ("*", ":", "-", etc.) that
-// would otherwise blow up the parser.
-export function searchInteractions(
-  keywords: string[],
-  limit = 20,
-): Interaction[] {
-  const cleaned = keywords
-    .map((k) => k.trim().toLowerCase())
-    .filter((k) => k.length > 1)
-    .map((k) => `"${k.replace(/"/g, '""')}"`);
-  if (cleaned.length === 0) return [];
-  const query = cleaned.join(" OR ");
-  try {
-    return getDb()
-      .prepare(
-        `SELECT i.* FROM interactions i
-         JOIN interactions_fts f ON f.rowid = i.rowid
-         WHERE interactions_fts MATCH ?
-           AND i.action_type NOT IN ('dream', 'ambient')
-         ORDER BY i.created_at DESC
-         LIMIT ?`,
-      )
-      .all(query, limit) as Interaction[];
-  } catch (err) {
-    console.warn("[db] searchInteractions FTS MATCH failed:", err);
-    return [];
-  }
 }
 
 // ── Dreams ────────────────────────────────────────────────────────────

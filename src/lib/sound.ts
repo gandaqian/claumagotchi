@@ -13,7 +13,12 @@ type SoundKind =
   | "sleep"
   | "wake"
   | "chat"
-  | "evolution";
+  | "evolution"
+  | "chirp"
+  | "purr"
+  | "sigh"
+  | "giggle"
+  | "gasp";
 
 let _ctx: AudioContext | null = null;
 let _muted = false;
@@ -131,6 +136,35 @@ export function playSound(kind: SoundKind) {
           tone(f, t + i * 0.08, 0.1, "square", 0.14),
         );
         [523, 659, 784].forEach((f) => tone(f, t + 0.8, 0.5, "square", 0.1));
+        break;
+      }
+      case "chirp":
+        seq([880, 1100], 0.05, 0.08, "triangle", 0.09);
+        break;
+      case "purr": {
+        // Low rumble — two staggered low sines for a warm modulation
+        const t = ctx().currentTime;
+        tone(110, t, 0.5, "triangle", 0.08);
+        tone(82, t + 0.05, 0.45, "sine", 0.06);
+        break;
+      }
+      case "sigh": {
+        // Smooth descending sine — breath-out
+        const t = ctx().currentTime;
+        tone(440, t, 0.25, "sine", 0.08);
+        tone(330, t + 0.18, 0.22, "sine", 0.07);
+        tone(220, t + 0.34, 0.3, "sine", 0.06);
+        break;
+      }
+      case "giggle":
+        seq([880, 660, 990, 720], 0.07, 0.05, "triangle", 0.09);
+        break;
+      case "gasp": {
+        // Quick rising sine — surprise intake
+        const t = ctx().currentTime;
+        tone(220, t, 0.05, "sine", 0.07);
+        tone(440, t + 0.04, 0.08, "sine", 0.09);
+        tone(660, t + 0.1, 0.08, "sine", 0.08);
         break;
       }
     }

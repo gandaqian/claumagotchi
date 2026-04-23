@@ -1,14 +1,22 @@
 import {
   getCreature,
+  getRecentDreams,
   getRecentInteractions,
-  searchInteractions,
   updateCreature,
 } from "@/lib/db";
 import { buildReflectionPrompt } from "@/lib/prompts";
 import { callLLM } from "@/lib/llm";
+import { recallMemories, type RecalledMemory } from "@/lib/memory";
 import type { Interaction } from "@/types";
 
-const MAX_DOC_CHARS = 4000;
+// 4000 was too tight — the LLM produces a richer multi-section doc
+// (Identity + Voice + Opinions + Memorable Visitors + memory-trail +
+// Catchphrases + Fears & Joys + Current Mood + Hard Limits) that routinely
+// exceeds 4k. Truncating post-hoc amputated everything past Opinions on
+// every reflection, which silently nuked the append-only memory-trail AND
+// the Hard Limits safety contract. 7000 accommodates a ~10-entry trail
+// without being effectively unlimited.
+const MAX_DOC_CHARS = 7000;
 const RECENT_LIMIT = 30;
 const ECHO_LIMIT = 20;
 const KEYWORD_COUNT = 6;
@@ -28,7 +36,7 @@ const STOPWORDS = new Set([
   "no","lol","hi","hey","hello","oh","ah","um","uh","u","r","ur",
 ]);
 
-function extractKeywords(interactions: Interaction[]): string[] {
+export function extractKeywords(interactions: Interaction[]): string[] {
   const freq = new Map<string, number>();
   for (const i of interactions) {
     const text = `${i.message ?? ""} ${i.creature_response ?? ""}`;
@@ -55,7 +63,31 @@ function extractKeywords(interactions: Interaction[]): string[] {
   return [...new Set([...visitorNames, ...topWords])];
 }
 
-function formatInteractions(items: Interaction[]): string {
+// Drops any preamble before the first markdown heading. Reasoning models
+// sometimes preface the SOUL with "Here is the rewritten document:" — if that
+// slips in, it gets baked into the persisted SOUL and compounds on every
+// future reflection. This cheap strip prevents that pollution.
+export function stripPreamble(raw: string): string {
+  const lines = raw.split("\n");
+  const idx = lines.findIndex((l) => /^#{1,6}\s+/.test(l));
+  if (idx === -1) return raw;
+  return lines.slice(idx).join("\n");
+}
+
+// Recalled memories come back from Hindsight already formatted as text; we
+// just present them chronologically-ish (oldest first, if timestamps exist)
+// so the reflection prompt reads naturally.
+function formatRecalledEchoes(items: RecalledMemory[]): string {
+  if (items.length === 0) return "";
+  const sorted = items.slice().sort((a, b) => {
+    if (!a.createdAt) return 1;
+    if (!b.createdAt) return -1;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+  return sorted.map((m, idx) => `${idx + 1}. ${m.text}`).join("\n");
+}
+
+export function formatInteractions(items: Interaction[]): string {
   if (items.length === 0) return "";
   // getRecentInteractions returns DESC; flip to ASC so the model reads chronologically.
   return items
@@ -75,24 +107,52 @@ export async function reflectInternal(): Promise<string> {
   const creature = getCreature();
   const recent = getRecentInteractions(RECENT_LIMIT);
 
-  // Find older interactions that echo the themes of the recent window. We
-  // exclude the recent ids so the echo set never overlaps the recent set.
+  // Find older moments that echo the themes of the recent window. Embedding
+  // models do best on sentence-shaped, topically-focused queries — dumping
+  // all 30 interactions into one query drowns the signal in noise. Instead,
+  // use the most recent 6 interactions in natural language form, capped at
+  // ~800 chars. That captures the current vibe without swamping the encoder.
   const recentIds = new Set(recent.map((i) => i.id));
-  const keywords = extractKeywords(recent);
-  const echoesAll = keywords.length > 0 ? searchInteractions(keywords, ECHO_LIMIT * 2) : [];
-  const echoes = echoesAll.filter((i) => !recentIds.has(i.id)).slice(0, ECHO_LIMIT);
+  const RECALL_QUERY_MAX_CHARS = 800;
+  const RECALL_QUERY_RECENT = 6;
+  const query = recent
+    .slice(0, RECALL_QUERY_RECENT)
+    .map((i) => [i.message, i.creature_response].filter(Boolean).join(" — "))
+    .filter(Boolean)
+    .join(" · ")
+    .slice(0, RECALL_QUERY_MAX_CHARS);
+  const recalled: RecalledMemory[] = query
+    ? await recallMemories(query, ECHO_LIMIT * 2)
+    : [];
+  const echoes = recalled
+    .filter((m) => !m.interactionId || !recentIds.has(m.interactionId))
+    .slice(0, ECHO_LIMIT);
+  const echoesText = formatRecalledEchoes(echoes);
+
+  // Pull the last 3 REM dreams so reflection can notice recurring imagery.
+  // Dreams never directly edit the SOUL — this is the medium-term channel
+  // through which dream motifs leak into the persona.
+  const dreams = getRecentDreams(3, "rem");
+  const dreamsText = dreams.length > 0
+    ? dreams
+        .slice()
+        .reverse() // oldest first so the model reads chronologically
+        .map((d, i) => `${i + 1}. (${d.created_at}) "${d.content}"`)
+        .join("\n")
+    : "";
 
   const system = buildReflectionPrompt(
     creature.personality_document,
     formatInteractions(recent),
-    formatInteractions(echoes),
+    echoesText,
+    dreamsText,
   );
   const raw = await callLLM({
     system,
     user: "Write the updated personality document now. Output only the document text.",
     mode: "reflect",
   });
-  const trimmed = raw.trim().slice(0, MAX_DOC_CHARS);
+  const trimmed = stripPreamble(raw.trim()).slice(0, MAX_DOC_CHARS);
   if (trimmed.length === 0) {
     console.warn("[reflect] empty response — leaving personality_document unchanged");
     return creature.personality_document;

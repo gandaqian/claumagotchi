@@ -1,0 +1,75 @@
+import { NextRequest } from "next/server";
+import { subscribe, type BroadcastEvent } from "@/lib/broadcast";
+import { startHeartbeatOnce } from "@/lib/heartbeat";
+
+// SSE endpoint. Every viewer holds one open connection and receives ambient
+// beats + real interaction echoes as they happen — replaces the old 3s
+// polling loop and the canned ambient setIntervals.
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const PROXY_KEEPALIVE_MS = 25_000;
+
+function sseFormat(event: BroadcastEvent): string {
+  return `data: ${JSON.stringify(event)}\n\n`;
+}
+
+export async function GET(req: NextRequest) {
+  // Boot the heartbeat the first time anyone connects. Idempotent.
+  startHeartbeatOnce();
+
+  const encoder = new TextEncoder();
+  let unsubscribe: (() => void) | null = null;
+  let keepAlive: ReturnType<typeof setInterval> | null = null;
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const safeEnqueue = (chunk: string) => {
+        try {
+          controller.enqueue(encoder.encode(chunk));
+        } catch {
+          // Controller can be closed between the abort signal and our
+          // cleanup — swallow late writes.
+        }
+      };
+
+      // Initial comment so proxies (and curl) confirm the stream is live
+      // before the first real event arrives.
+      safeEnqueue(": connected\n\n");
+
+      unsubscribe = subscribe((event) => {
+        safeEnqueue(sseFormat(event));
+      });
+
+      // Comment heartbeat — most reverse proxies kill idle SSE at ~30s.
+      keepAlive = setInterval(() => {
+        safeEnqueue(": ping\n\n");
+      }, PROXY_KEEPALIVE_MS);
+    },
+    cancel() {
+      if (unsubscribe) unsubscribe();
+      if (keepAlive) clearInterval(keepAlive);
+    },
+  });
+
+  // Closing the tab fires request.signal.abort — make sure we clean up.
+  req.signal.addEventListener("abort", () => {
+    if (unsubscribe) {
+      unsubscribe();
+      unsubscribe = null;
+    }
+    if (keepAlive) {
+      clearInterval(keepAlive);
+      keepAlive = null;
+    }
+  });
+
+  return new Response(stream, {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "connection": "keep-alive",
+      "x-accel-buffering": "no",
+    },
+  });
+}

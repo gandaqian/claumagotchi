@@ -1,8 +1,11 @@
 import type { Creature, Mood, MoodShift, PersonalityTraits, Stage } from "@/types";
 
+// Egg stage retired (no art / no hatching animation). Creature starts as baby.
+// Child stage retained server-side but maps to baby visually on the client
+// until we add a dedicated child sprite.
 export const STAGE_THRESHOLDS: Record<Stage, number> = {
   egg: 0,
-  baby: 20,
+  baby: 0,
   child: 100,
   teen: 300,
   adult: 800,
@@ -12,8 +15,7 @@ export function nextStage(totalInteractions: number): Stage {
   if (totalInteractions >= STAGE_THRESHOLDS.adult) return "adult";
   if (totalInteractions >= STAGE_THRESHOLDS.teen) return "teen";
   if (totalInteractions >= STAGE_THRESHOLDS.child) return "child";
-  if (totalInteractions >= STAGE_THRESHOLDS.baby) return "baby";
-  return "egg";
+  return "baby";
 }
 
 export function applyMoodShift(current: Mood, shift: MoodShift): Mood {
