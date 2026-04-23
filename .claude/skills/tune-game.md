@@ -53,7 +53,7 @@ Invoke the **`gameplay-programmer`** agent (defined in `.claude/agents/gameplay-
 
 ### Reflection
 - Fires every 30 interactions (`shouldReflect` in `creature.ts`).
-- Rate limit: 1 interaction per 5 seconds per IP.
+- Rate limit: 1 interaction per 3 seconds per IP (`RATE_LIMIT_MS` in `src/app/api/interact/route.ts`).
 
 ## Example invocations
 - `/tune-game hunger decays too fast — dial it back 30%`

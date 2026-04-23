@@ -66,7 +66,7 @@ Sound lives in `src/lib/sound.ts`. Wire via `playSound(kind)` on user-triggered 
 ## Constraints (strict)
 - **Keyframe prefix:** every new `@keyframes` MUST be named `clau-*`.
 - **No new colors** outside the palette above without asking.
-- **Respect `prefers-reduced-motion`** when adding new keyframes (wrap in the media query or provide a static fallback).
+- **Respect `prefers-reduced-motion`** when adding new keyframes. A `useReducedMotion()` hook is exported from `src/components/clau/forms.tsx` — use it to gate screen shake / flash / large-amplitude effects. Subtle idle motion (breath, eye tracking, ear twitch) should keep running regardless; reduced-motion is about vestibular safety, not killing the creature's aliveness.
 - **All interactive elements need a visible focus state.** Mute toggle and all buttons must be keyboard-operable.
 - **Ask the user before** changing the LCD bezel shape or the overall page layout.
 - **Don't delete existing keyframes** — they may be referenced by the mood system.
