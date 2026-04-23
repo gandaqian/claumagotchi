@@ -9,7 +9,16 @@ export type Mood =
   | "chaotic"
   | "neutral";
 
-export type ActionType = "talk" | "feed" | "play" | "poke" | "ignore";
+export type ActionType =
+  | "talk"
+  | "feed"
+  | "play"
+  | "poke"
+  | "ignore"
+  | "pet"
+  | "clean"
+  | "walk"
+  | "train";
 
 export type MoodShift =
   | "none"
@@ -54,9 +63,130 @@ export interface Interaction {
   created_at: string;
 }
 
+// Animated reaction the creature performs alongside its text reply.
+// Each channel is independent and optional; the client treats null as "skip".
+export type ReactionFace =
+  | "soft"
+  | "starry"
+  | "wink_l"
+  | "wink_r"
+  | "squint"
+  | "wide"
+  | "swirl"
+  | "tear"
+  | "smile"
+  | "frown"
+  | "scrunch"   // disgust / "ew" — pressed brow + narrow eye slits
+  | "blush"     // shy / embarrassed — pink cheeks, no mouth
+  | "unamused"; // deadpan dry — half-lidded eyes + flat mouth
+
+export type ReactionBody =
+  | "hop"
+  | "lean_in"
+  | "bow"
+  | "spin"
+  | "shiver"
+  | "wiggle"
+  | "nuzzle";
+
+export type ReactionParticle =
+  | "hearts"
+  | "sparks"
+  | "confetti"
+  | "question_marks"
+  | "exclaim"
+  | "zzz";
+
+export type ReactionSound =
+  | "chirp"
+  | "purr"
+  | "sigh"
+  | "giggle"
+  | "gasp";
+
+export interface Reaction {
+  face: ReactionFace | null;
+  body: ReactionBody | null;
+  particles: ReactionParticle | null;
+  sound: ReactionSound | null;
+}
+
 export interface CreatureResponsePayload {
   response: string;
   mood_shift: MoodShift;
   learned_something: string | null;
   personality_deltas: PersonalityTraits;
+  reaction?: Reaction;
+}
+
+// Sleep / dream cycle. Each sleep event produces a consolidation row (factual
+// summary) and an REM row (surreal narrative shown to the user). Dreams
+// accumulate as a sidecar to the SOUL; reflection reads them on the next
+// 30-interaction tick, and the wake-bias mechanic appends the latest REM
+// narrative to the next interaction's user prompt.
+export type DreamPhase = "consolidation" | "rem";
+
+export type DreamTriggerReason =
+  | "energy"   // client-side: creature fell asleep from 0 energy
+  | "idle"     // server-side: no interaction for ~4h
+  | "burst"    // server-side: many interactions since last dream — cognitive load
+  | "manual";  // /api/sleep POST or /sleep slash command
+
+export interface Dream {
+  id: string;
+  created_at: string;
+  phase: DreamPhase;
+  content: string;
+  trigger_reason: DreamTriggerReason;
+  // IDs of interactions that seeded this dream (consolidation + echoes used
+  // for REM). Optional — helpful for debugging, not load-bearing.
+  inspired_by_interaction_ids: string[];
+}
+
+// Shape of GET /api/state — creature state + ambient metadata. last_dream is
+// the most recent REM dream within the last 24h (null otherwise), so the
+// client can surface it on wake without a second round-trip.
+export interface StateResponse {
+  creature: Creature;
+  viewers_last_hour: number;
+  last_dream: Dream | null;
+}
+
+// Mood vocabulary the LLM speaks for ambient beats. Mirrors the frontend's
+// MoodKey exactly — kept here because the backend generates these and the
+// types layer is the only place both sides are allowed to share.
+export type AmbientMood =
+  | "content"
+  | "joyful"
+  | "affectionate"
+  | "hungry"
+  | "tired"
+  | "sad"
+  | "sleeping"
+  | "bored"
+  | "curious"
+  | "feral"
+  | "thoughtful"
+  | "vibing"
+  | "smug"
+  | "melancholy"
+  | "plotting"
+  | "dissociating"
+  | "cozy"
+  | "cranky";
+
+// One unprompted "thought" the creature has while idle. Drives a single chat
+// line plus a coordinated reaction (face/body/particles/sound) plus a mood
+// lock. Generated server-side every ~12s by the heartbeat loop and broadcast
+// to every connected viewer over SSE.
+export interface AmbientBeat {
+  id: string;
+  created_at: string;
+  line: string;
+  mood: AmbientMood;
+  mood_hold_ms: number;
+  face: ReactionFace | null;
+  body: ReactionBody | null;
+  particles: ReactionParticle | null;
+  sound: ReactionSound | null;
 }

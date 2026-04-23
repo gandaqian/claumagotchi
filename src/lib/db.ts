@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   Creature,
+  Dream,
+  DreamPhase,
+  DreamTriggerReason,
   Interaction,
   PersonalityTraits,
   Stage,
@@ -77,6 +80,23 @@ function migrate(db: Database.Database) {
       INSERT INTO interactions_fts(rowid, message, creature_response, visitor_name)
       VALUES (new.rowid, new.message, new.creature_response, new.visitor_name);
     END;
+
+    -- Dreams: sleep/consolidation output. Sidecar to the SOUL — dreams don't
+    -- directly edit personality_document; they flow into reflection on the
+    -- next 30-interaction tick. Two phases per sleep: 'consolidation' (a
+    -- factual summary of recent events) and 'rem' (the surreal narrative
+    -- shown to the user).
+    CREATE TABLE IF NOT EXISTS dreams (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      phase TEXT NOT NULL,
+      content TEXT NOT NULL,
+      trigger_reason TEXT NOT NULL,
+      inspired_by_interaction_ids TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_dreams_created_at
+      ON dreams (created_at DESC);
   `);
 
   // One-time backfill of the FTS index for DBs that existed before the index
@@ -217,9 +237,15 @@ export function insertInteraction(i: Interaction): Interaction {
 }
 
 export function getRecentInteractions(limit = 30): Interaction[] {
+  // Exclude synthetic rows: 'dream' (SOUL sidecar — surfaces via getRecentDreams)
+  // and 'ambient' (heartbeat beats — surfaces live via SSE; not real visitor
+  // activity). Including either would double-render in the public feed and
+  // pollute reflection with the creature's own inner monologue.
   const rows = getDb()
     .prepare(
-      `SELECT * FROM interactions ORDER BY created_at DESC LIMIT ?`,
+      `SELECT * FROM interactions
+       WHERE action_type NOT IN ('dream', 'ambient')
+       ORDER BY created_at DESC LIMIT ?`,
     )
     .all(limit) as Interaction[];
   return rows;
@@ -233,6 +259,7 @@ export function getInteractionsSince(
     .prepare(
       `SELECT * FROM interactions
        WHERE created_at > ?
+         AND action_type NOT IN ('dream', 'ambient')
        ORDER BY created_at ASC
        LIMIT ?`,
     )
@@ -264,6 +291,7 @@ export function searchInteractions(
         `SELECT i.* FROM interactions i
          JOIN interactions_fts f ON f.rowid = i.rowid
          WHERE interactions_fts MATCH ?
+           AND i.action_type NOT IN ('dream', 'ambient')
          ORDER BY i.created_at DESC
          LIMIT ?`,
       )
@@ -272,6 +300,104 @@ export function searchInteractions(
     console.warn("[db] searchInteractions FTS MATCH failed:", err);
     return [];
   }
+}
+
+// ── Dreams ────────────────────────────────────────────────────────────
+// Sidecar to the SOUL. Dreams don't directly mutate personality_document;
+// they accumulate in this table and are read by reflection + the wake-bias
+// mechanic. Each sleep produces two rows: consolidation (factual summary)
+// and rem (surreal narrative, shown to the user).
+
+interface DreamRow {
+  id: string;
+  created_at: string;
+  phase: DreamPhase;
+  content: string;
+  trigger_reason: DreamTriggerReason;
+  inspired_by_interaction_ids: string | null;
+}
+
+function dreamFromRow(row: DreamRow): Dream {
+  return {
+    id: row.id,
+    created_at: row.created_at,
+    phase: row.phase,
+    content: row.content,
+    trigger_reason: row.trigger_reason,
+    inspired_by_interaction_ids: row.inspired_by_interaction_ids
+      ? (JSON.parse(row.inspired_by_interaction_ids) as string[])
+      : [],
+  };
+}
+
+export function insertDream(d: Dream): Dream {
+  getDb()
+    .prepare(
+      `INSERT INTO dreams
+        (id, created_at, phase, content, trigger_reason, inspired_by_interaction_ids)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      d.id,
+      d.created_at,
+      d.phase,
+      d.content,
+      d.trigger_reason,
+      d.inspired_by_interaction_ids.length > 0
+        ? JSON.stringify(d.inspired_by_interaction_ids)
+        : null,
+    );
+  return d;
+}
+
+export function getRecentDreams(limit = 3, phase?: DreamPhase): Dream[] {
+  const db = getDb();
+  const rows = phase
+    ? (db
+        .prepare(
+          `SELECT * FROM dreams WHERE phase = ? ORDER BY created_at DESC LIMIT ?`,
+        )
+        .all(phase, limit) as DreamRow[])
+    : (db
+        .prepare(`SELECT * FROM dreams ORDER BY created_at DESC LIMIT ?`)
+        .all(limit) as DreamRow[]);
+  return rows.map(dreamFromRow);
+}
+
+// Count interactions that have happened since the creature last had a REM
+// dream. Feeds `shouldDream('burst')` — when this exceeds a threshold the
+// creature is considered "full" and needs to consolidate. The left-outer
+// default ('1970-01-01') makes the first-ever sleep correctly count all
+// prior interactions.
+export function countInteractionsSinceLastDream(): number {
+  // Exclude synthetic dream rows (action_type='dream') — they should never
+  // count toward "cognitive load" since they ARE the creature's own output.
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS c FROM interactions
+       WHERE action_type != 'dream'
+         AND created_at > COALESCE(
+           (SELECT created_at FROM dreams
+            WHERE phase = 'rem' ORDER BY created_at DESC LIMIT 1),
+           '1970-01-01'
+         )`,
+    )
+    .get() as { c: number };
+  return row.c ?? 0;
+}
+
+// Minutes since the most recent REM dream. Returns Infinity if no dream
+// has ever happened — first-run triggers correctly without a null check.
+export function minutesSinceLastDream(): number {
+  const row = getDb()
+    .prepare(
+      `SELECT created_at FROM dreams WHERE phase = 'rem'
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get() as { created_at: string } | undefined;
+  if (!row) return Infinity;
+  const then = new Date(row.created_at).getTime();
+  return (Date.now() - then) / 60_000;
 }
 
 export function countDistinctVisitorsLastHour(): number {
@@ -285,7 +411,8 @@ export function countDistinctVisitorsLastHour(): number {
     .prepare(
       `SELECT COUNT(DISTINCT visitor_name) AS c
        FROM interactions
-       WHERE created_at > ?`,
+       WHERE created_at > ?
+         AND action_type NOT IN ('dream', 'ambient')`,
     )
     .get(cutoff) as { c: number };
   return row.c ?? 0;
