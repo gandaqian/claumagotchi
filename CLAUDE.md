@@ -137,6 +137,18 @@ The creature is modeled as a **hermes-style self-reflective agent**: a small pro
 9. **Mock-mode fallback when `MINIMAX_API_KEY` is unset.**
    `src/lib/llm.ts` ships canned interact stubs + a stub SOUL so the UI works end-to-end in dev without a key. Supports the "ship personality before API" development order and keeps the frontend testable offline.
 
+10. **Multi-modal reactions — the LLM speaks in four channels, not one.**
+    Every `/api/interact` reply carries a `reaction: { face, body, particles, sound }` object alongside the text. Rather than parsing emotion out of the reply, we let the LLM explicitly *choose* a face variant, a one-shot body gesture, a particle burst, and a procedural sound. Each channel maps to a client primitive (`triggerFace` → face patch overlay, `triggerReactionBody` → one-shot keyframe, burst → `EmotionOverlay`, `playSound` → Web Audio). Channels are independent — a reply can change only the face, or only play a sound, or do all four. Validation whitelists each field server-side (`parseReaction`) so a hallucinated value becomes `null` instead of breaking the render. Extensible: adding a new face/body/particle/sound is "add enum value + one case in the mapper + one keyframe" — no plumbing changes.
+
+11. **Aliveness layer — posture, eye tracking, lip-sync (always-on, not reaction-driven).**
+    The creature feels alive even when nothing is happening because four ambient signals run continuously:
+    - **Per-mood posture** (`moodPosture` in `data.ts`): a static transform on an outer-outer wrapper in `PixelSprite` gives each mood a distinct rest silhouette (joyful stands tall, tired slumps, dissociating blurs). Cross-fades with a 400ms eased transition on mood change.
+    - **Per-mood breath + ear cadence** (`moodBreathMs`, `moodEarTwitchMs`): breath duration varies 900ms (feral pants) to 4500ms (sleeping); ear twitch period varies 1.2s (alert) to 20s (asleep). The keyframe names stay static (Tailwind v4 won't strip them); only the duration is dynamic via template literals.
+    - **Eye tracking** — eyes split into a separate translating `EyeLayer` sub-render. `pointermove` listener on `window` (rAF-throttled + integer-rounded for dedupe) feeds a ±4px drift. Chat-input focus glances toward the input. Every 4-8s an idle eye-dart fires for ~220ms (suppressed while a reaction face is pinned or input is focused).
+    - **Lip-sync mouth** — when `push()` lands a `kind: "clau"` message, a dark mouth cell toggles every 110ms for a length-scaled duration (400ms + 25ms per char, capped 1.4s). The classic Tamagotchi beep-beep.
+
+    A shared `reactionGenRef` counter bumps on every LLM reply so any in-flight self-clearing timers from a prior reaction become no-ops — newest reaction wins. `useReducedMotion()` hook is exported (not yet consumed) for Phase 4 screen-FX gating.
+
 **What we explicitly did NOT do** (and why): no fine-tuning (Truth Terminal / Neuro-sama style — too slow for 4 days), no vector DB (FTS5 is enough at current scale), no voice/avatar (scope), no per-state image generation (cost/latency), no multi-agent Claude-to-Claude dialogue (Infinite Backrooms style — fun but out of scope).
 
 ### Frontend Pages
@@ -196,7 +208,7 @@ These will be reconciled once the `/api/interact` endpoint is wired up to the cl
 - [x] Project setup (Next.js, TypeScript, Tailwind, SQLite, MiniMax via `openai` SDK)
 - [x] Database schema + migration
 - [x] Creature state management (CRUD operations) — `src/lib/db.ts`, `src/lib/creature.ts`
-- [ ] POST /api/interact endpoint with Claude integration — **still stub (501)**
+- [x] POST /api/interact endpoint with MiniMax integration — wired with reaction schema + reflection trigger
 - [x] GET /api/state and GET /api/feed endpoints
 - [x] Basic personality document system — `src/lib/prompts.ts`
 - [x] Basic frontend: creature area + text input + stats — `src/components/clau/ClauApp.tsx`
@@ -209,15 +221,18 @@ These will be reconciled once the `/api/interact` endpoint is wired up to the cl
 - [x] Evolution ceremony overlay (GSAP) — `src/components/clau/EvolutionCeremony.tsx`
 - [x] Content moderation scaffold — `src/lib/moderation.ts`
 - [x] Reflection scaffold — `src/lib/reflect.ts`
-- [ ] Personality reflection system wired to real API (POST /api/reflect currently stub)
+- [x] Personality reflection wired to real API — `POST /api/reflect` calls `reflectInternal()`; also fires internally every 30 interactions via `shouldReflect()` in the interact route
+- [x] Animated reaction system (4-channel: face / body / particles / sound) — LLM returns a `reaction` object; client maps to `triggerFace`, `triggerReactionBody`, particle burst, and procedural sound
+- [x] Face-patch expression overlay — multi-pixel mood/reaction face variants applied on top of base form grids (`applyFacePatch`, `FACE_PATCHES` in `forms.tsx`)
+- [x] Aliveness layer — per-mood posture, mood-varying breath/ear cadence, cursor-tracking eyes, input-focus glance, periodic eye-dart, lip-sync mouth during CLAU speech
+- [x] Activity feed UI backed by SQLite — chat polls `/api/feed?since=…` and merges cross-visitor interactions into the feed
 - [ ] Evolution system fully wired (naming ceremony content still stubby)
-- [ ] Activity feed UI backed by SQLite (current chat is local only, no backend)
 
 ### Phase 3: Polish & Deploy (Day 3)
 - [ ] CRT/retro visual effects on creature viewport
 - [x] Sound effects (8-bit bleeps) — done in Phase 2
 - [ ] Mobile responsive layout
-- [ ] Rate limiting (prevent spam)
+- [x] Rate limiting (3s per IP, in-memory) — `RATE_LIMIT_MS` in `src/app/api/interact/route.ts`
 - [ ] Deploy to Vercel/Fly.io
 - [ ] Dream system: every 6 hours creature "sleeps" and generates a dream narrative
 
@@ -283,26 +298,26 @@ claumagotchi/
 ## Key Prompts
 
 ### Creature Response Prompt (used for every interaction)
-```
-[System]
-{personality_document}
 
-You are responding to a visitor's interaction. Stay in character.
-Your response must be short (1-3 sentences max). You are a small creature, not an AI assistant.
-Express emotion. Be quirky. Use any catchphrases you've developed.
-Never break character. Never mention being an AI, an LLM, or Claude.
-If you're hungry, complain about it. If you're sleepy, yawn in your response.
-If this visitor is being mean, react authentically (sad, confused, or defiant depending on your personality).
-Respond in English.
+Authoritative source: `src/lib/prompts.ts` → `buildInteractionSystemPrompt()`. The prompt injects the SOUL doc at the top (stable prefix → MiniMax implicit cache hit), then adds the behavior rules and the 4-channel reaction schema.
 
-Respond in JSON:
+Response JSON schema the LLM returns:
+```json
 {
   "response": "your in-character response",
   "mood_shift": "none | happier | sadder | more_excited | more_anxious | more_chaotic",
-  "learned_something": null | "brief description of something new you learned from this interaction",
-  "personality_deltas": { "curious": 0, "humorous": 0, "philosophical": 0, "chaotic": 0, "affectionate": 0 }
+  "learned_something": null,
+  "personality_deltas": { "curious": 0, "humorous": 0, "philosophical": 0, "chaotic": 0, "affectionate": 0 },
+  "reaction": {
+    "face": "soft | starry | wink_l | wink_r | squint | wide | swirl | tear | smile | frown | null",
+    "body": "hop | lean_in | bow | spin | shiver | wiggle | nuzzle | null",
+    "particles": "hearts | sparks | confetti | question_marks | exclaim | zzz | null",
+    "sound": "chirp | purr | sigh | giggle | gasp | null"
+  }
 }
 ```
+
+Server validates each reaction field against its enum in `parseReaction()` (`src/app/api/interact/route.ts`). Unknown values → `null`. The client dispatches each channel via `triggerFace`, `triggerReactionBody`, a particle burst, and `playSound`. Channels are independent — the LLM can use all four, some, or none.
 
 ### Personality Reflection Prompt (every 30 interactions)
 ```
@@ -378,7 +393,7 @@ Project slash commands in `.claude/skills/` wrap these agents for common tasks: 
 - The creature must feel ALIVE. Personality > features.
 - Keep the frontend charming and retro. The pixel art aesthetic is core to the identity.
 - The creature should NEVER sound like a chatbot or AI assistant. It's a creature.
-- Rate limit interactions to 1 per 5 seconds per IP to prevent abuse.
+- Rate limit interactions to 1 per 3 seconds per IP to prevent abuse (`RATE_LIMIT_MS`, in-memory LRU per IP).
 - SQLite file lives in `./data/claumagotchi.db` and is gitignored. Local-only until we swap the persistence layer for deploy.
 
 ## Gotchas
