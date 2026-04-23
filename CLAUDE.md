@@ -22,7 +22,7 @@ Built for the "Built with Opus 4.7" Claude Code hackathon (April 21–26, 2026).
 - **Database**: SQLite via better-sqlite3 — stores creature state, interaction log, personality document
 - **AI**: MiniMax API via the `openai` npm SDK with `baseURL: https://api.minimax.io/v1` — `MiniMax-M2.7-highspeed` for per-interaction responses (fast), `MiniMax-M2.7` for personality reflection (deeper, called ~every 30 interactions). Swappable to any OpenAI-compatible provider by changing the base URL + models.
 - **Deployment**: Vercel or Fly.io (note: Vercel serverless does not persist SQLite files — use Fly.io/Railway or swap SQLite for Turso/Postgres before deploying)
-- **Real-time**: Server-Sent Events (SSE) for live activity feed (stretch goal)
+- **Real-time**: Server-Sent Events (SSE) via `GET /api/stream` — one open connection per viewer, fan-out through a single in-process pub/sub channel (`src/lib/broadcast.ts`). Replaces the earlier 3s polling loop.
 - **Dev server port**: `3100` (configured in `package.json`, check before overriding)
 
 ## Architecture
@@ -92,19 +92,29 @@ Your current mood: excited (someone just told you a funny story)
 ```
 
 ### API Routes
-- `POST /api/interact` — Send an action (talk/feed/play/poke) to the creature. Returns creature response + updated state.
-- `GET /api/state` — Get current creature state (for rendering the UI)
-- `GET /api/feed` — Get the last 30 interactions (public activity feed)
-- `POST /api/reflect` — Trigger personality reflection (called internally every 30 interactions)
+- `POST /api/interact` — Send an action (talk/feed/play/poke) to the creature. Returns creature response + updated state. Publishes an `interaction` event to the broadcast channel so every SSE viewer sees it.
+- `GET /api/state` — Get current creature state (for rendering the UI). First hit also boots the ambient heartbeat loop.
+- `GET /api/feed` — Get the last 30 interactions (public activity feed). Client also reads cross-visitor activity live via `/api/stream`.
+- `POST /api/reflect` — Trigger personality reflection (called internally every 30 interactions).
+- `POST /api/sleep` — Trigger a sleep/dream cycle. Accepts `{ reason: "energy" | "idle" | "burst" | "manual" }`. Consolidation + REM phases defined in `src/lib/dream.ts`; output persisted to the `dreams` table.
+- `GET /api/stream` — Server-Sent Events stream. Viewer receives `interaction` echoes (from other visitors) + `ambient` beats (from the heartbeat loop). Boots the heartbeat on first connection.
 
 ### Memory / Recall System
 The creature has **two** memory layers:
 1. **Persona memory** — the evolving SOUL doc (described above). Rewritten periodically; defines "who I am right now."
-2. **Episodic memory** — every interaction is logged to the `interactions` table. A SQLite **FTS5** virtual table (`interactions_fts`) provides keyword search over messages, responses, and visitor names.
+2. **Episodic memory** — every interaction is logged to the `interactions` table for the feed/activity, AND retained into a **Hindsight** memory bank (`@vectorize-io/hindsight-client`) for semantic recall. Hindsight runs as a local sidecar (Docker, port 8888) and uses local embeddings (`BAAI/bge-small-en-v1.5`) + embedded Postgres — no external vector DB call.
 
-During reflection, `src/lib/reflect.ts` extracts salient keywords from the last 30 interactions (frequency-based, stopword-filtered) plus all non-anonymous visitor names, then uses `searchInteractions()` to pull up to 20 older matching interactions as **"echoes."** Both blocks are handed to the reflection prompt. This is what lets the creature still remember Marco on day 30 — without the echoes, only the last-30 recency window survives.
+The Hindsight LLM-backed layer is configured to use **MiniMax natively** (`HINDSIGHT_API_LLM_PROVIDER=minimax`) so we reuse the same `MINIMAX_API_KEY` — no second provider key needed.
 
-No vector DB, no embeddings, no extra deps. FTS5 ships with `better-sqlite3`.
+Recall happens in two places:
+- **Reflection** (every 30 interactions, `src/lib/reflect.ts`): concatenates the last-30 messages+responses into a query, calls `recallMemories()` for up to 20 older semantic echoes, dedupes against recent IDs, and hands them to the reflection prompt. This is how the creature keeps remembering Marco on day 30 — the echoes survive the last-30 recency window.
+- **Per-interaction** (`src/app/api/interact/route.ts`): kicks off `recallMemoriesWithTimeout()` in parallel with moderation + state load. A 250ms race timeout means slow recalls never delay the reply — worst case we inject no memories for that turn. Up to 3 memories are injected AFTER the SOUL doc (not before — the SOUL must stay at the stable cache prefix for MiniMax's implicit prompt caching).
+
+Retain is fire-and-forget after every successful `insertInteraction()`. Failures are logged, never surfaced to the visitor.
+
+**Mock mode**: when `HINDSIGHT_BASE_URL` is unset, `src/lib/memory.ts` becomes a no-op stub (retain silently succeeds, recall returns `[]`) — mirrors `src/lib/llm.ts` so the UI works offline without the sidecar running.
+
+See `scripts/backfill-hindsight.mjs` for the one-shot that copies existing `interactions` rows into the bank (idempotent via `data/.hindsight-backfilled` marker).
 
 ### Architectural Decisions — Self-Evolving Agent
 
@@ -116,8 +126,8 @@ The creature is modeled as a **hermes-style self-reflective agent**: a small pro
 2. **Append-only memory-trail inside the SOUL (agent journal semantics).**
    `Memorable Visitors` contains a `<!-- memory-trail --> ... <!-- /memory-trail -->` block. The reflection prompt is strictly instructed to **never** edit existing entries, only append, and to drop the oldest entry when the block exceeds 10. This gives the creature a "journal" that can't be retroactively rewritten by a later reflection — identity continuity as a hard constraint, not a soft hope. Without this, model drift silently eats the early visitor memories.
 
-3. **Two-tier memory: pinned SOUL (always) + FTS5 echoes (keyword-retrieved).**
-   The SOUL covers identity. The echo system covers long-term episodic recall. Every 30 interactions, reflection pulls the last 30 *and* the top-20 older interactions that share keywords with the recent window, then rewrites the SOUL with both in view. The split is deliberate: the recent window captures *what just happened*, echoes capture *what rhymes with it from before*. Borrowed from AI Dungeon's pinned-vs-retrieved split, simplified to SQL.
+3. **Two-tier memory: pinned SOUL (always) + Hindsight semantic echoes (vector-retrieved).**
+   The SOUL covers identity. Hindsight covers long-term episodic recall with local embeddings + embedded Postgres, configured to use MiniMax as its internal LLM so we reuse one API key. Every 30 interactions, reflection builds a query from the last-30 messages+responses and pulls up to 20 older semantic echoes, then rewrites the SOUL with both in view. Per-interaction recall also runs, in parallel with state load + a 250ms race timeout so the hot chat path never blocks on it. The split is deliberate: the recent window captures *what just happened*, echoes capture *what rhymes with it from before*. Borrowed from AI Dungeon's pinned-vs-retrieved split; semantic recall replaces the earlier FTS5 keyword layer so paraphrased memories survive.
 
 4. **Stats-derived mood, not LLM-inferred mood.**
    The creature's mood (content, hungry, joyful, dissociating, etc.) is computed by a deterministic priority table from `hunger/joy/energy/bond` in `ClauApp.tsx` (`deriveMood`). Why not let the LLM decide the mood? Because (a) mood drives visual animations and needs to be instant (~3.5s tick, no API call), (b) we want mood stable and legible, not poetic, and (c) the LLM's job is voice, not state. The LLM *responds to* the mood; it doesn't *choose* it.
@@ -149,7 +159,7 @@ The creature is modeled as a **hermes-style self-reflective agent**: a small pro
 
     A shared `reactionGenRef` counter bumps on every LLM reply so any in-flight self-clearing timers from a prior reaction become no-ops — newest reaction wins. `useReducedMotion()` hook is exported (not yet consumed) for Phase 4 screen-FX gating.
 
-**What we explicitly did NOT do** (and why): no fine-tuning (Truth Terminal / Neuro-sama style — too slow for 4 days), no vector DB (FTS5 is enough at current scale), no voice/avatar (scope), no per-state image generation (cost/latency), no multi-agent Claude-to-Claude dialogue (Infinite Backrooms style — fun but out of scope).
+**What we explicitly did NOT do** (and why): no fine-tuning (Truth Terminal / Neuro-sama style — too slow for 4 days), no external vector DB service (Hindsight runs locally with embedded Postgres + local embeddings, so there's no cloud vector store in the loop), no voice/avatar (scope), no per-state image generation (cost/latency), no multi-agent Claude-to-Claude dialogue (Infinite Backrooms style — fun but out of scope).
 
 ### Frontend Pages
 - `/` — Main page: creature display + interaction UI + activity feed
@@ -178,23 +188,21 @@ The creature is modeled as a **hermes-style self-reflective agent**: a small pro
 
 ## Stage System
 
-There are **two** stage systems — they run in parallel right now:
+There are **two** stage systems that coexist — server is authoritative, client simulates locally as a fallback:
 
-1. **Client-side stage (active)** — derived from `age` (ticks) in the `useClau` hook inside `ClauApp.tsx`:
+1. **Backend stage (SQLite, authoritative)** — derived from `total_interactions` via `STAGE_THRESHOLDS` in `src/lib/creature.ts`. The client reads this from `/api/state` into `serverStage` and renders it via the stage pill.
+   - `egg`: retired — no egg art / no hatching ceremony; the creature starts as baby
+   - `baby`: 0+
+   - `child`: 100+ (currently maps to baby sprites on the client until we add child art)
+   - `teen`: 300+
+   - `adult`: 800+
+2. **Client-side stage (simulated)** — derived from `age` (3.5s ticks) in the `useClau` hook inside `ClauApp.tsx`. Used as a local fallback for animation/ceremony triggering until the server stage arrives:
    - `baby`: age 0–300
    - `teen`: age 300–800
    - `adult`: age 800+
-2. **Backend stage (SQLite)** — derived from `total_interactions` via `STAGE_THRESHOLDS` in `src/lib/creature.ts`:
-   - `egg`: 0 interactions
-   - `baby`: 20+
-   - `child`: 100+
-   - `teen`: 300+
-   - `adult`: 800+
-
-These will be reconciled once the `/api/interact` endpoint is wired up to the client.
 
 ## Creature Behavior Rules
-1. The creature starts as an Egg (backend). After 20 interactions, it hatches into a Baby.
+1. The creature starts as a Baby (egg stage retired). It evolves through child → teen → adult based on `total_interactions`.
 2. When the creature evolves, it names itself (Claude generates a name based on personality)
 3. Hunger decreases by 1 every 10 minutes (design). Client tick currently decays ~0.7 hunger/tick (3.5s). If it hits 0, mood becomes "sad"/"feral" and happiness drops.
 4. Energy decreases over time. If it hits 0, creature falls asleep (won't respond until energy > 20).
@@ -234,7 +242,8 @@ These will be reconciled once the `/api/interact` endpoint is wired up to the cl
 - [ ] Mobile responsive layout
 - [x] Rate limiting (3s per IP, in-memory) — `RATE_LIMIT_MS` in `src/app/api/interact/route.ts`
 - [ ] Deploy to Vercel/Fly.io
-- [ ] Dream system: every 6 hours creature "sleeps" and generates a dream narrative
+- [x] Dream system — `src/lib/dream.ts` + `POST /api/sleep`. Two-phase (consolidation summary → REM narrative). Triggered by energy-exhaustion, idle timeout (4h), interaction burst (15+ since last dream), or manual. Cooldown 60s. Dreams persisted to the `dreams` table.
+- [x] Real-time broadcast layer — `src/lib/broadcast.ts` (pub/sub) + `src/lib/heartbeat.ts` (ambient beat loop) + `GET /api/stream` (SSE). Replaces 3s polling; every viewer sees the same ambient beats + cross-visitor interactions.
 
 ### Phase 4: Demo & Submit (Day 4)
 - [ ] Record demo video
@@ -269,15 +278,21 @@ claumagotchi/
 │   │       ├── interact/route.ts
 │   │       ├── state/route.ts
 │   │       ├── feed/route.ts
-│   │       └── reflect/route.ts
+│   │       ├── reflect/route.ts
+│   │       ├── sleep/route.ts   # manual/auto dream trigger
+│   │       └── stream/route.ts  # SSE: ambient beats + cross-visitor interaction echoes
 │   ├── lib/
-│   │   ├── db.ts           # SQLite setup + queries (incl. FTS5 recall, seed SOUL loader)
-│   │   ├── creature.ts     # Creature state management logic
-│   │   ├── llm.ts          # LLM client (OpenAI SDK → MiniMax base URL)
-│   │   ├── prompts.ts      # System prompts for creature personality + reflection
+│   │   ├── db.ts           # SQLite setup + queries (creature, interactions, dreams, seed SOUL loader)
+│   │   ├── creature.ts     # Creature state management logic (stages, mood shifts, sleep, reflect gate)
+│   │   ├── llm.ts          # LLM client (OpenAI SDK → MiniMax base URL) + mock-mode fallback
+│   │   ├── prompts.ts      # System prompts (interaction, reflection, ambient, dream, consolidation)
 │   │   ├── sound.ts        # Web Audio API sound synthesis (playSound, setMuted)
-│   │   ├── moderation.ts   # content moderation
-│   │   └── reflect.ts      # personality reflection + FTS5 echo recall
+│   │   ├── moderation.ts   # content moderation (input-side keyword blocklist)
+│   │   ├── memory.ts       # Hindsight semantic memory client (retain/recall, no-op when unconfigured)
+│   │   ├── reflect.ts      # personality reflection + Hindsight echo recall
+│   │   ├── dream.ts        # sleep/dream cycle (consolidation + REM phases, cooldown, trigger rules)
+│   │   ├── heartbeat.ts    # ambient beat loop (server-side creature "thinking out loud")
+│   │   └── broadcast.ts    # in-process pub/sub for SSE fan-out
 │   ├── components/
 │   │   └── clau/           # Active frontend
 │   │       ├── ClauApp.tsx            # Main app: LCD screen, chat feed, tweaks panel
@@ -289,6 +304,9 @@ claumagotchi/
 │       └── index.ts
 ├── public/
 │   └── sprites/
+├── scripts/
+│   ├── reset-creature.mjs      # `npm run reset` — wipes the SQLite row back to seed
+│   └── backfill-hindsight.mjs  # one-shot backfill of existing interactions into Hindsight
 └── data/
     ├── claumagotchi.db     # SQLite database file (gitignored)
     └── seed/
@@ -399,5 +417,5 @@ Project slash commands in `.claude/skills/` wrap these agents for common tasks: 
 ## Gotchas
 
 - **Tailwind v4 strips bare `@keyframes`.** `src/app/globals.css` must contain a `@theme { }` block near the top. Without it, v4's tree-shaker removes every `@keyframes clau-*` rule and the creature becomes a silent statue (animations assigned but nothing running). A dev-only guard in `PixelSprite` logs a loud `console.error` if it detects this regression. Tailwind is pinned to exact `4.2.4` in `package.json` so a patch release can't silently change the stripper behavior.
-- **Two stage systems still coexist.** Client-side (age-derived, ticks in `useClau`) and backend (interaction-count-derived, `STAGE_THRESHOLDS`). They don't disagree today because `/api/interact` is still stub — they'll need reconciling when it's wired.
+- **Two stage systems still coexist.** Backend is authoritative (interaction-count-derived, `STAGE_THRESHOLDS`) and the client reads it as `serverStage` from `/api/state`; client-side stage (age-derived, ticks in `useClau`) is a local fallback until the server value lands. Keep both in sync when tuning thresholds — the evolution ceremony fires from the client-side value.
 - **Chrome DevTools MCP profile lock.** If the dev loop freezes on `mcp__chrome-devtools__*` calls, another process may hold `~/.cache/chrome-devtools-mcp/chrome-profile`. `pkill -f "chrome-devtools-mcp/chrome-profile"` unsticks it (that profile has no real user data).

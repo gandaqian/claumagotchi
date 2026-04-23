@@ -20,6 +20,8 @@ Invoke the **`gameplay-programmer`** agent (defined in `.claude/agents/gameplay-
 - `src/components/clau/ClauApp.tsx` — the `useClau` hook: `tick()`, `act()`, client-side stage derivation from `age`
 - `src/app/api/interact/route.ts` — interaction lifecycle, mood updates, rate limit
 - `src/app/api/reflect/route.ts` — triggers reflection every 30 interactions
+- `src/app/api/sleep/route.ts` + `src/lib/dream.ts` — sleep/dream cycle thresholds (`BURST_THRESHOLD`, `IDLE_MINUTES`, `COOLDOWN_SECONDS`)
+- `src/lib/heartbeat.ts` — ambient beat cadence (server-side creature idle loop)
 
 ## Key constants (current values — source of truth)
 
@@ -44,7 +46,12 @@ Invoke the **`gameplay-programmer`** agent (defined in `.claude/agents/gameplay-
 
 ### Stage thresholds
 - **Client-side (age ticks, in `ClauApp.tsx`):** baby 0–300, teen 300–800, adult 800+
-- **Backend (total_interactions, in `creature.ts`):** egg 0, baby 20+, child 100+, teen 300+, adult 800+
+- **Backend (total_interactions, in `creature.ts`, authoritative):** egg retired (kept in enum, unreachable), baby 0+, child 100+, teen 300+, adult 800+
+
+### Dream/sleep thresholds (`src/lib/dream.ts`)
+- `BURST_THRESHOLD = 15` interactions since last dream → auto-dream
+- `IDLE_MINUTES = 240` (4h) idle → auto-dream
+- `COOLDOWN_SECONDS = 60` between dreams (guards overlapping fire-and-forget triggers)
 
 ### Mood derivation priority (highest first)
 `feral (<18 hunger)` > `hungry (<30)` > `joyful (joy>90 & bond>70)` > `cozy (bond>80)` >
