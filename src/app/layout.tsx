@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Claumagotchi — the public pet",
+  title: "Globlet — the public pet",
   description:
     "A public tamagotchi from Claude. One orange creature. Always online. Chat with it.",
 };

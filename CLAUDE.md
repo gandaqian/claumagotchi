@@ -1,7 +1,7 @@
-# Claumagotchi
+# Globlet
 
 ## What is this?
-A single, public AI creature that lives on the internet. Everyone in the world visits the **same** creature. It is powered by an LLM (currently MiniMax — easily swappable thanks to the OpenAI-compatible client) and evolves its personality, appearance, memories, and quirks based on the collective interactions of all its visitors. Think: Twitch Plays Pokémon × Tamagotchi × a self-evolving AI character.
+A single, public AI creature that lives on the internet. Everyone in the world visits the **same** creature. It is powered by Anthropic Claude and evolves its personality, appearance, memories, and quirks based on the collective interactions of all its visitors. Think: Twitch Plays Pokémon × Tamagotchi × a self-evolving AI character.
 
 Built for the "Built with Opus 4.7" Claude Code hackathon (April 21–26, 2026).
 
@@ -20,7 +20,7 @@ Built for the "Built with Opus 4.7" Claude Code hackathon (April 21–26, 2026).
 - **Animation Libraries**: CSS keyframes (primary), **GSAP** (used for the evolution ceremony overlay and other orchestrated sequences)
 - **Audio**: **Web Audio API** — procedural 8-bit tones synthesized in `src/lib/sound.ts`. No audio files.
 - **Database**: SQLite via better-sqlite3 — stores creature state, interaction log, personality document
-- **AI**: MiniMax API via the `openai` npm SDK with `baseURL: https://api.minimax.io/v1` — `MiniMax-M2.7-highspeed` for per-interaction responses (fast), `MiniMax-M2.7` for personality reflection (deeper, called ~every 30 interactions). Swappable to any OpenAI-compatible provider by changing the base URL + models.
+- **AI**: Anthropic Claude via the `@anthropic-ai/sdk` — `claude-haiku-4-5` for per-interaction responses (fast, cheap), configurable to `claude-sonnet-4-6` for personality reflection (deeper). Prompt caching via `cache_control: { type: "ephemeral" }` on the SOUL prefix; cache-hit tokens billed at ~10% input rate. Swappable model IDs via env vars.
 - **Deployment**: Vercel or Fly.io (note: Vercel serverless does not persist SQLite files — use Fly.io/Railway or swap SQLite for Turso/Postgres before deploying)
 - **Real-time**: Server-Sent Events (SSE) via `GET /api/stream` — one open connection per viewer, fan-out through a single in-process pub/sub channel (`src/lib/broadcast.ts`). Replaces the earlier 3s polling loop.
 - **Dev server port**: `3100` (configured in `package.json`, check before overriding)
@@ -59,7 +59,7 @@ Stored as a single-row table. `personality` and `personality_document` are persi
 {
   "id": "uuid",
   "visitor_name": "anonymous or chosen name",
-  "action_type": "talk | feed | play | poke | ignore",
+  "action_type": "talk | feed | play | poke | ignore | pet | clean | walk | train | sleep",
   "message": "user's message if talk",
   "creature_response": "what the creature said back",
   "mood_before": "neutral",
@@ -69,7 +69,7 @@ Stored as a single-row table. `personality` and `personality_document` are persi
 ```
 
 ### Personality Document System — SOUL
-The creature's "soul" is a sectioned markdown document that evolves over time. It lives in the SQLite `creature.personality_document` column (TEXT) and is injected at the **top** of every LLM system prompt (the top position matters: it becomes the stable prefix that triggers MiniMax's implicit prompt cache for free). It gets rewritten every 30 interactions by a "reflection" call made with the flagship `MiniMax-M2.7` model.
+The creature's "soul" is a sectioned markdown document that evolves over time. It lives in the SQLite `creature.personality_document` column (TEXT) and is injected at the **top** of every LLM system prompt (the top position matters: it's the stable prefix marked with `cache_control: { type: "ephemeral" }` — Anthropic caches it for 5 min, so cache-hit tokens cost ~10% of input rate). It gets rewritten every 30 interactions by a "reflection" call.
 
 The seed SOUL — the creature's starting personality — lives in `data/seed/soul.md` and is loaded into the DB on first run (or when `personality_document` is empty). After that, the DB is the source of truth; the seed file is only consulted on a blank slate.
 
@@ -78,7 +78,7 @@ SOUL section structure (preserved by reflection): `Identity`, `Voice`, `Opinions
 Example of an evolved SOUL:
 
 ```
-You are Claumagotchi, a digital creature that lives on the internet.
+You are Globlet, a digital creature that lives on the internet.
 You have been alive for 2 days and 14 hours.
 You have met 847 visitors.
 You were born knowing nothing, but you have learned:
@@ -92,7 +92,7 @@ Your current mood: excited (someone just told you a funny story)
 ```
 
 ### API Routes
-- `POST /api/interact` — Send an action (talk/feed/play/poke) to the creature. Returns creature response + updated state. Publishes an `interaction` event to the broadcast channel so every SSE viewer sees it.
+- `POST /api/interact` — Send an action to the creature. **Streams SSE** (events: `meta` → interaction id, `token` → streamed reply chars, `done` → full payload + updated state). Publishes an `interaction` event to the broadcast channel so every viewer sees it. Supported actions: `talk`, `feed`, `play`, `poke`, `ignore`, `pet`, `clean`, `walk`, `train`, `sleep`.
 - `GET /api/state` — Get current creature state (for rendering the UI). First hit also boots the ambient heartbeat loop.
 - `GET /api/feed` — Get the last 30 interactions (public activity feed). Client also reads cross-visitor activity live via `/api/stream`.
 - `POST /api/reflect` — Trigger personality reflection (called internally every 30 interactions).
@@ -104,11 +104,15 @@ The creature has **two** memory layers:
 1. **Persona memory** — the evolving SOUL doc (described above). Rewritten periodically; defines "who I am right now."
 2. **Episodic memory** — every interaction is logged to the `interactions` table for the feed/activity, AND retained into a **Hindsight** memory bank (`@vectorize-io/hindsight-client`) for semantic recall. Hindsight runs as a local sidecar (Docker, port 8888) and uses local embeddings (`BAAI/bge-small-en-v1.5`) + embedded Postgres — no external vector DB call.
 
-The Hindsight LLM-backed layer is configured to use **MiniMax natively** (`HINDSIGHT_API_LLM_PROVIDER=minimax`) so we reuse the same `MINIMAX_API_KEY` — no second provider key needed.
+Hindsight requires its own `HINDSIGHT_API_KEY` (separate from `ANTHROPIC_API_KEY`) for its internal LLM provider — configured via `HINDSIGHT_API_KEY` in `.env.local`.
 
-Recall happens in two places:
+Recall happens in three places:
 - **Reflection** (every 30 interactions, `src/lib/reflect.ts`): concatenates the last-30 messages+responses into a query, calls `recallMemories()` for up to 20 older semantic echoes, dedupes against recent IDs, and hands them to the reflection prompt. This is how the creature keeps remembering Marco on day 30 — the echoes survive the last-30 recency window.
-- **Per-interaction** (`src/app/api/interact/route.ts`): kicks off `recallMemoriesWithTimeout()` in parallel with moderation + state load. A 250ms race timeout means slow recalls never delay the reply — worst case we inject no memories for that turn. Up to 3 memories are injected AFTER the SOUL doc (not before — the SOUL must stay at the stable cache prefix for MiniMax's implicit prompt caching).
+- **Per-interaction hot path** (`src/app/api/interact/route.ts`): two fast channels that never block on semantic recall:
+  1. **Keyword lookup** (`listMemoriesKeyword()`, 400ms timeout) — catches named-entity recall for the current turn.
+  2. **Warm session cache** (`readSessionCache()` in `src/lib/memory-cache.ts`) — returns up to 5 semantic memories populated asynchronously on prior turns and on `/api/state` / SSE opens. Cache TTL is 5 minutes; rewarm throttled to 45s per visitor key (prevents queuing pain on Hindsight's single-concurrent LLM).
+  Up to 3 deduped memories from these two channels are injected AFTER the SOUL doc (the SOUL must stay at the stable cache prefix for Anthropic's prompt caching).
+- **Post-turn warm** (`warmSessionCache()`, fire-and-forget after each interaction): triggers async semantic recall so the *next* turn gets memories for free. Full semantic recall (5-6s) runs here, not on the hot path.
 
 Retain is fire-and-forget after every successful `insertInteraction()`. Failures are logged, never surfaced to the visitor.
 
@@ -121,13 +125,13 @@ See `scripts/backfill-hindsight.mjs` for the one-shot that copies existing `inte
 The creature is modeled as a **hermes-style self-reflective agent**: a small process with a persistent identity that periodically introspects on its own experiences and rewrites who it is. These are the design choices that make that work, and the "why this not that" behind each.
 
 1. **SOUL as a pinned markdown document, not a vector store.**
-   The personality lives in `creature.personality_document` (plain TEXT, sectioned markdown). Injected at the **top** of every system prompt. Why: it's human-readable, trivially editable for debugging, survives DB dumps, and — because it sits at the stable prompt prefix — triggers implicit prompt caching on MiniMax (cache-hit tokens billed ~10% of input rate). Vector DBs were the obvious temptation; FTS5 + a pinned doc beats them at this scale and adds zero deps.
+   The personality lives in `creature.personality_document` (plain TEXT, sectioned markdown). Injected at the **top** of every system prompt with `cache_control: { type: "ephemeral" }`. Why: it's human-readable, trivially editable for debugging, survives DB dumps, and — because it sits at the stable prompt prefix — hits Anthropic's 5-min prompt cache (cache-hit tokens billed ~10% of input rate). Vector DBs were the obvious temptation; a pinned doc beats them at this scale and adds zero deps.
 
 2. **Append-only memory-trail inside the SOUL (agent journal semantics).**
    `Memorable Visitors` contains a `<!-- memory-trail --> ... <!-- /memory-trail -->` block. The reflection prompt is strictly instructed to **never** edit existing entries, only append, and to drop the oldest entry when the block exceeds 10. This gives the creature a "journal" that can't be retroactively rewritten by a later reflection — identity continuity as a hard constraint, not a soft hope. Without this, model drift silently eats the early visitor memories.
 
 3. **Two-tier memory: pinned SOUL (always) + Hindsight semantic echoes (vector-retrieved).**
-   The SOUL covers identity. Hindsight covers long-term episodic recall with local embeddings + embedded Postgres, configured to use MiniMax as its internal LLM so we reuse one API key. Every 30 interactions, reflection builds a query from the last-30 messages+responses and pulls up to 20 older semantic echoes, then rewrites the SOUL with both in view. Per-interaction recall also runs, in parallel with state load + a 250ms race timeout so the hot chat path never blocks on it. The split is deliberate: the recent window captures *what just happened*, echoes capture *what rhymes with it from before*. Borrowed from AI Dungeon's pinned-vs-retrieved split; semantic recall replaces the earlier FTS5 keyword layer so paraphrased memories survive.
+   The SOUL covers identity. Hindsight covers long-term episodic recall with local embeddings + embedded Postgres (sidecar, port 8888). Every 30 interactions, reflection builds a query from the last-30 messages+responses and pulls up to 20 older semantic echoes, then rewrites the SOUL with both in view. Per-interaction recall uses two fast channels: a keyword lookup (400ms timeout) for the current turn, and a warm session cache (`src/lib/memory-cache.ts`) populated async on prior turns — full 5-6s semantic recall never blocks the chat path. The warm cache keyed by visitor IP means a returning user's second message already has relevant memories ready. The split is deliberate: keyword catches named entities this turn, semantic cache echoes themes from prior turns, and reflection/dreams get the slow unconstrained recall that keeps deep memories alive.
 
 4. **Stats-derived mood, not LLM-inferred mood.**
    The creature's mood (content, hungry, joyful, dissociating, etc.) is computed by a deterministic priority table from `hunger/joy/energy/bond` in `ClauApp.tsx` (`deriveMood`). Why not let the LLM decide the mood? Because (a) mood drives visual animations and needs to be instant (~3.5s tick, no API call), (b) we want mood stable and legible, not poetic, and (c) the LLM's job is voice, not state. The LLM *responds to* the mood; it doesn't *choose* it.
@@ -135,8 +139,8 @@ The creature is modeled as a **hermes-style self-reflective agent**: a small pro
 5. **5-axis personality deltas decoupled from SOUL rewrites.**
    Each per-interaction LLM call returns `personality_deltas` ({curious, humorous, philosophical, chaotic, affectionate}: -2..+2). These are applied immediately to numeric stats and persisted. Reflection — which only runs every 30 interactions — reads the SOUL and rewrites the prose. So personality shifts happen *continuously* (numbers), but identity narrative crystallizes *periodically* (prose). Two clocks, one creature.
 
-6. **Two-model tier: fast for reply, flagship for introspection.**
-   Per-interaction calls use `MiniMax-M2.7-highspeed` (~100 tps, cheap). Reflection uses the flagship `MiniMax-M2.7` (deeper, slower, called ~every 30 interactions). The ratio keeps cost low while the creature's self-concept still benefits from the stronger model's coherence. Model IDs live in env vars so the whole tier swaps with a redeploy.
+6. **Two-model tier: fast for reply, optionally stronger for introspection.**
+   Per-interaction calls use `claude-haiku-4-5` (fast, cheap). Reflection uses `claude-haiku-4-5` by default, but can be bumped to `claude-sonnet-4-6` via `ANTHROPIC_REFLECT_MODEL` for richer SOUL rewrites (~30 interactions). Both tiers use Anthropic's explicit prompt caching on the SOUL prefix. Model IDs live in env vars so the whole tier swaps with a redeploy.
 
 7. **Seed SOUL bootstraps the creature from `data/seed/soul.md`.**
    On first run (or when `personality_document` is empty) `src/lib/db.ts` loads the seed file into the DB. After that, the DB is authoritative and the seed file is never consulted again. This gives the creature a non-blank starting personality without hard-coding it in source, and makes "reset the creature" a well-defined operation.
@@ -144,7 +148,7 @@ The creature is modeled as a **hermes-style self-reflective agent**: a small pro
 8. **Moderation baked into the system prompt + input-side blocklist.**
    Inspired by the *Nothing, Forever* Twitch-ban incident: every interaction system prompt embeds explicit refusal rules (see `Hard Limits` section in the SOUL, preserved verbatim across reflections) *plus* `src/lib/moderation.ts` keyword-filters visitor input before it hits the LLM. Belt-and-suspenders because this is a shared public creature and the liability surface is real.
 
-9. **Mock-mode fallback when `MINIMAX_API_KEY` is unset.**
+9. **Mock-mode fallback when `ANTHROPIC_API_KEY` is unset.**
    `src/lib/llm.ts` ships canned interact stubs + a stub SOUL so the UI works end-to-end in dev without a key. Supports the "ship personality before API" development order and keeps the frontend testable offline.
 
 10. **Multi-modal reactions — the LLM speaks in four channels, not one.**
@@ -203,20 +207,20 @@ There are **two** stage systems that coexist — server is authoritative, client
 
 ## Creature Behavior Rules
 1. The creature starts as a Baby (egg stage retired). It evolves through child → teen → adult based on `total_interactions`.
-2. When the creature evolves, it names itself (Claude generates a name based on personality)
-3. Hunger decreases by 1 every 10 minutes (design). Client tick currently decays ~0.7 hunger/tick (3.5s). If it hits 0, mood becomes "sad"/"feral" and happiness drops.
-4. Energy decreases over time. If it hits 0, creature falls asleep (won't respond until energy > 20).
-5. Feeding increases hunger by 20 (design) / 28 (client). Playing increases happiness/joy but decreases energy.
+2. When the creature evolves, it names itself (LLM generates a name based on personality).
+3. **Server-side passive decay** (`settleStats()` in `db.ts`, applied on every `getCreature()` read): energy -0.8/min awake (+8/min while sleeping), hunger -1.2/min, happiness -0.4/min. Stats clamp 0-100. Not persisted on read — next `updateCreature()` commits the settled view.
+4. Client-side decay also runs per 3.5s tick (separate layer for snappy UI feedback; values differ — see tune-game skill).
+5. Feeding increases hunger by +20 (server). Playing increases happiness (+10), costs energy (-5). `pet` +6 happiness, `walk` +8 happiness -10 energy -5 hunger, `train` +5 happiness -8 energy.
 6. Talking is the main interaction — it's how the creature learns and develops personality.
-7. Every 30 interactions, trigger a "reflection" where Claude rewrites the personality document.
+7. Every 30 interactions, trigger a "reflection" where the LLM rewrites the personality document.
 
 ## Development Phases
 
 ### Phase 1: Foundation (Day 1)
-- [x] Project setup (Next.js, TypeScript, Tailwind, SQLite, MiniMax via `openai` SDK)
+- [x] Project setup (Next.js, TypeScript, Tailwind, SQLite, Anthropic SDK)
 - [x] Database schema + migration
 - [x] Creature state management (CRUD operations) — `src/lib/db.ts`, `src/lib/creature.ts`
-- [x] POST /api/interact endpoint with MiniMax integration — wired with reaction schema + reflection trigger
+- [x] POST /api/interact endpoint with Anthropic integration — wired with reaction schema + reflection trigger
 - [x] GET /api/state and GET /api/feed endpoints
 - [x] Basic personality document system — `src/lib/prompts.ts`
 - [x] Basic frontend: creature area + text input + stats — `src/components/clau/ClauApp.tsx`
@@ -234,6 +238,8 @@ There are **two** stage systems that coexist — server is authoritative, client
 - [x] Face-patch expression overlay — multi-pixel mood/reaction face variants applied on top of base form grids (`applyFacePatch`, `FACE_PATCHES` in `forms.tsx`)
 - [x] Aliveness layer — per-mood posture, mood-varying breath/ear cadence, cursor-tracking eyes, input-focus glance, periodic eye-dart, lip-sync mouth during CLAU speech
 - [x] Activity feed UI backed by SQLite — chat polls `/api/feed?since=…` and merges cross-visitor interactions into the feed
+- [x] Streaming interact replies — `/api/interact` streams SSE (meta/token/done); client renders ghost bubble as tokens arrive
+- [x] Server-side passive stat decay (`settleStats`) + true partial SQL `updateCreature`
 - [ ] Evolution system fully wired (naming ceremony content still stubby)
 
 ### Phase 3: Polish & Deploy (Day 3)
@@ -252,12 +258,12 @@ There are **two** stage systems that coexist — server is authoritative, client
 
 ## File Structure
 ```
-claumagotchi/
+globlet/
 ├── CLAUDE.md
 ├── package.json
 ├── tsconfig.json
 ├── next.config.ts
-├── .env.local              # MINIMAX_API_KEY (+ optional overrides)
+├── .env.local              # ANTHROPIC_API_KEY (+ optional overrides)
 ├── .env.local.example
 ├── .claude/
 │   ├── agents/
@@ -284,11 +290,12 @@ claumagotchi/
 │   ├── lib/
 │   │   ├── db.ts           # SQLite setup + queries (creature, interactions, dreams, seed SOUL loader)
 │   │   ├── creature.ts     # Creature state management logic (stages, mood shifts, sleep, reflect gate)
-│   │   ├── llm.ts          # LLM client (OpenAI SDK → MiniMax base URL) + mock-mode fallback
+│   │   ├── llm.ts          # LLM client (Anthropic SDK, prompt caching) + mock-mode fallback
 │   │   ├── prompts.ts      # System prompts (interaction, reflection, ambient, dream, consolidation)
 │   │   ├── sound.ts        # Web Audio API sound synthesis (playSound, setMuted)
 │   │   ├── moderation.ts   # content moderation (input-side keyword blocklist)
 │   │   ├── memory.ts       # Hindsight semantic memory client (retain/recall, no-op when unconfigured)
+│   │   ├── memory-cache.ts # per-visitor warm cache for Hindsight recall (5min TTL, async warming)
 │   │   ├── reflect.ts      # personality reflection + Hindsight echo recall
 │   │   ├── dream.ts        # sleep/dream cycle (consolidation + REM phases, cooldown, trigger rules)
 │   │   ├── heartbeat.ts    # ambient beat loop (server-side creature "thinking out loud")
@@ -308,7 +315,7 @@ claumagotchi/
 │   ├── reset-creature.mjs      # `npm run reset` — wipes the SQLite row back to seed
 │   └── backfill-hindsight.mjs  # one-shot backfill of existing interactions into Hindsight
 └── data/
-    ├── claumagotchi.db     # SQLite database file (gitignored)
+    ├── globlet.db     # SQLite database file (gitignored)
     └── seed/
         └── soul.md         # Starting SOUL — loaded into DB on first run
 ```
@@ -317,17 +324,18 @@ claumagotchi/
 
 ### Creature Response Prompt (used for every interaction)
 
-Authoritative source: `src/lib/prompts.ts` → `buildInteractionSystemPrompt()`. The prompt injects the SOUL doc at the top (stable prefix → MiniMax implicit cache hit), then adds the behavior rules and the 4-channel reaction schema.
+Authoritative source: `src/lib/prompts.ts` → `buildInteractionSystemPrompt()`. The prompt injects the SOUL doc at the top (stable prefix → Anthropic cache hit), then adds stat-grounded mood directives (`buildMechanicalStateLine`) and the 4-channel reaction schema. The user prompt appends `buildStatGroundingLine` for critical stat extremes (e.g. starving, barely awake), keeping stat-truth close to the question.
 
 Response JSON schema the LLM returns:
 ```json
 {
   "response": "your in-character response",
+  "mood": null | "content" | "joyful" | "affectionate" | "hungry" | "tired" | "sad" | "sleeping" | "bored" | "curious" | "feral" | "thoughtful" | "vibing" | "smug" | "melancholy" | "plotting" | "dissociating" | "cozy" | "cranky",
   "mood_shift": "none | happier | sadder | more_excited | more_anxious | more_chaotic",
   "learned_something": null,
   "personality_deltas": { "curious": 0, "humorous": 0, "philosophical": 0, "chaotic": 0, "affectionate": 0 },
   "reaction": {
-    "face": "soft | starry | wink_l | wink_r | squint | wide | swirl | tear | smile | frown | null",
+    "face": "soft | starry | wink_l | wink_r | squint | wide | swirl | tear | smile | frown | scrunch | blush | unamused | null",
     "body": "hop | lean_in | bow | spin | shiver | wiggle | nuzzle | null",
     "particles": "hearts | sparks | confetti | question_marks | exclaim | zzz | null",
     "sound": "chirp | purr | sigh | giggle | gasp | null"
@@ -335,12 +343,14 @@ Response JSON schema the LLM returns:
 }
 ```
 
+`mood` is preferred over `mood_shift` — when present and valid, server uses it directly. `mood_shift` is the fallback for backward compat. Three new face values (`scrunch`, `blush`, `unamused`) added to the enum.
+
 Server validates each reaction field against its enum in `parseReaction()` (`src/app/api/interact/route.ts`). Unknown values → `null`. The client dispatches each channel via `triggerFace`, `triggerReactionBody`, a particle burst, and `playSound`. Channels are independent — the LLM can use all four, some, or none.
 
 ### Personality Reflection Prompt (every 30 interactions)
 ```
 [System]
-You are the consciousness of Claumagotchi, reflecting on your recent experiences.
+You are the consciousness of Globlet, reflecting on your recent experiences.
 Review the last 30 interactions and your current personality document.
 Rewrite your personality document to reflect what you've learned, how you've changed,
 and what matters to you now. This document defines who you are.
@@ -360,19 +370,24 @@ Write the updated personality document.
 
 ## Environment Variables
 ```
-MINIMAX_API_KEY=...                             # required for real responses
-MINIMAX_BASE_URL=https://api.minimax.io/v1      # optional; swap to ...minimaxi.com/v1 for China mainland
-MINIMAX_FAST_MODEL=MiniMax-M2.7-highspeed       # optional override
-MINIMAX_REFLECT_MODEL=MiniMax-M2.7              # optional override
+ANTHROPIC_API_KEY=...                # required for real responses
+ANTHROPIC_FAST_MODEL=claude-haiku-4-5   # optional override (interact)
+ANTHROPIC_REFLECT_MODEL=claude-haiku-4-5  # optional override (reflection — bump to claude-sonnet-4-6 for richer rewrites)
+
+# Hindsight semantic memory (optional — creature runs fine on SOUL alone without it)
+HINDSIGHT_BASE_URL=http://localhost:8888
+HINDSIGHT_BANK_ID=globlet-global
+HINDSIGHT_API_KEY=...                # Hindsight's own LLM provider key (separate from ANTHROPIC_API_KEY)
+
+NEXT_PUBLIC_DEMO_MODE=false          # set true to silence fake viewer chatter for live demos
 ```
 
-Without `MINIMAX_API_KEY` the creature falls back to mock responses so the UI still works during dev.
+Without `ANTHROPIC_API_KEY` the creature falls back to mock responses so the UI still works during dev.
 
 ## Model IDs
-- Fast interactions: `MiniMax-M2.7-highspeed` (~100 tps, 204.8K context)
-- Reflection (~every 30 interactions): `MiniMax-M2.7` (flagship, deeper)
-- Cheaper fallback (optional, swap via env): `MiniMax-M2.5` or `MiniMax-M2.5-highspeed`
-- API is OpenAI-compatible at `/v1/chat/completions` — models above are model IDs passed to the `openai` SDK.
+- Fast interactions: `claude-haiku-4-5` (default — cheap, fast, 200K context)
+- Reflection (~every 30 interactions): `claude-haiku-4-5` (default); set `ANTHROPIC_REFLECT_MODEL=claude-sonnet-4-6` for richer SOUL rewrites
+- Prompt caching: both tiers use `cache_control: { type: "ephemeral" }` on the SOUL prefix — minimum cacheable prefix is 4096 tokens on Haiku 4.5
 
 ## Sound System
 
@@ -412,7 +427,7 @@ Project slash commands in `.claude/skills/` wrap these agents for common tasks: 
 - Keep the frontend charming and retro. The pixel art aesthetic is core to the identity.
 - The creature should NEVER sound like a chatbot or AI assistant. It's a creature.
 - Rate limit interactions to 1 per 3 seconds per IP to prevent abuse (`RATE_LIMIT_MS`, in-memory LRU per IP).
-- SQLite file lives in `./data/claumagotchi.db` and is gitignored. Local-only until we swap the persistence layer for deploy.
+- SQLite file lives in `./data/globlet.db` and is gitignored. Local-only until we swap the persistence layer for deploy.
 
 ## Gotchas
 

@@ -5,7 +5,7 @@ description: Invoke the technical-artist agent to improve creature animations, p
 
 # /improve-creature
 
-Invoke the **`technical-artist`** agent (defined in `.claude/agents/technical-artist.md`) to improve the visual liveliness of ClaumaGotchi — pixel sprites, creature animations, particle effects.
+Invoke the **`technical-artist`** agent (defined in `.claude/agents/technical-artist.md`) to improve the visual liveliness of Globlet — pixel sprites, creature animations, particle effects.
 
 ## When to use
 - The idle animation is too subtle — the creature looks dead at rest

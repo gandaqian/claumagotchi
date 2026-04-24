@@ -23,7 +23,7 @@ import type {
 // the creature visibly stop until the next successful call. This is the
 // honest signal the user explicitly chose during brainstorming.
 //
-// Dev-mode fallback: when MINIMAX_API_KEY is unset, callLLM falls back to
+// Dev-mode fallback: when ANTHROPIC_API_KEY is unset, callLLM falls back to
 // the interact-stub bank in llm.ts. We don't have an ambient stub bank,
 // so without a key the loop just goes quiet (which is fine for dev — you
 // can still test the UI by hitting POST /api/interact).
@@ -183,11 +183,13 @@ const SLEEPING_SKIP_PROBABILITY = 0.8;
 // beats fire on top of active chat and drown the user's moment.
 const POST_INTERACTION_QUIET_MS = 15_000;
 
-// Ambient beats are atmosphere, not monologue. Anything verbose is drowning
-// the actual interactions. 14 words / 80 chars is the ceiling before we
-// drop the beat entirely (silent tick is better than a paragraph).
-const AMBIENT_MAX_WORDS = 14;
-const AMBIENT_MAX_CHARS = 80;
+// Ambient beats are atmosphere, not monologue — but the creature's natural
+// poetic style runs 70–105 chars and the previous 80-char ceiling dropped
+// most ticks (log shows ~70% cull rate). The sparse-beats playtest finding
+// was rooted here, not in TICK_MS. Bumped to let typical beats through
+// while still cutting actual paragraphs.
+const AMBIENT_MAX_WORDS = 22;
+const AMBIENT_MAX_CHARS = 120;
 
 async function generateBeat(): Promise<void> {
   const state = globalThis.__claumaHeartbeat;

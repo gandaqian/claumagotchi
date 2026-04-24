@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { subscribe, type BroadcastEvent } from "@/lib/broadcast";
 import { startHeartbeatOnce } from "@/lib/heartbeat";
+import { getRecentInteractions } from "@/lib/db";
+import { warmSessionCache } from "@/lib/memory-cache";
 
 // SSE endpoint. Every viewer holds one open connection and receives ambient
 // beats + real interaction echoes as they happen — replaces the old 3s
@@ -14,9 +16,28 @@ function sseFormat(event: BroadcastEvent): string {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
+function ipFrom(req: NextRequest): string {
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]?.trim() || "unknown";
+  const real = req.headers.get("x-real-ip");
+  if (real) return real;
+  return "unknown";
+}
+
 export async function GET(req: NextRequest) {
   // Boot the heartbeat the first time anyone connects. Idempotent.
   startHeartbeatOnce();
+
+  // Opening the SSE is the earliest signal we have that someone is about to
+  // interact — warm their memory cache now so the first /api/interact turn
+  // already has semantic echoes in place. Fire-and-forget; throttled inside.
+  const visitor = req.nextUrl.searchParams.get("visitor")?.trim();
+  const visitorKey = visitor && visitor.length > 0 ? visitor : ipFrom(req);
+  const seed = getRecentInteractions(3)
+    .map((i) => [i.message, i.creature_response].filter(Boolean).join(" — "))
+    .filter(Boolean)
+    .join(" · ");
+  if (seed) warmSessionCache(visitorKey, seed);
 
   const encoder = new TextEncoder();
   let unsubscribe: (() => void) | null = null;

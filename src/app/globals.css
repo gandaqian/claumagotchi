@@ -400,6 +400,31 @@ html, body {
    removing them would make the creature feel dead. The JS hook
    `useReducedMotion` handles the timer-based effects (reactions, particles,
    evolution shake) that CSS can't reach. */
+/* ── Responsive layout ──────────────────────────────────────────────────── */
+/* Kept UNLAYERED on purpose. Inside @layer base, Tailwind v4's Lightning CSS
+   strips the `flex-direction: column` longhand from custom rules (it spares
+   `display: flex`, `display: grid`, `grid-template-columns`, and the @media
+   `display: none` — only flex-direction gets dropped). With the column
+   direction gone, the chat sidebar's children lay out as a row and the main
+   input overflows past the 400px column; .clau-root's overflow-x: hidden then
+   clips it completely off-screen on any desktop viewport. */
+.clau-root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+}
+.clau-feed-col {
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 768px) {
+  .clau-root {
+    grid-template-columns: 1fr;
+  }
+  .clau-feed-col {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [style*="clau-hop "],
   [style*="clau-reaction-hop"],

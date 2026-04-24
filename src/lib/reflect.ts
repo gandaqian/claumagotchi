@@ -6,7 +6,11 @@ import {
 } from "@/lib/db";
 import { buildReflectionPrompt } from "@/lib/prompts";
 import { callLLM } from "@/lib/llm";
-import { recallMemories, type RecalledMemory } from "@/lib/memory";
+import {
+  formatRecalledEchoes,
+  recallMemories,
+  type RecalledMemory,
+} from "@/lib/memory";
 import type { Interaction } from "@/types";
 
 // 4000 was too tight — the LLM produces a richer multi-section doc
@@ -72,19 +76,6 @@ export function stripPreamble(raw: string): string {
   const idx = lines.findIndex((l) => /^#{1,6}\s+/.test(l));
   if (idx === -1) return raw;
   return lines.slice(idx).join("\n");
-}
-
-// Recalled memories come back from Hindsight already formatted as text; we
-// just present them chronologically-ish (oldest first, if timestamps exist)
-// so the reflection prompt reads naturally.
-function formatRecalledEchoes(items: RecalledMemory[]): string {
-  if (items.length === 0) return "";
-  const sorted = items.slice().sort((a, b) => {
-    if (!a.createdAt) return 1;
-    if (!b.createdAt) return -1;
-    return a.createdAt.localeCompare(b.createdAt);
-  });
-  return sorted.map((m, idx) => `${idx + 1}. ${m.text}`).join("\n");
 }
 
 export function formatInteractions(items: Interaction[]): string {

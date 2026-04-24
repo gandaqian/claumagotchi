@@ -30,12 +30,12 @@ function loadEnvLocal() {
 loadEnvLocal();
 
 const DATA_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "claumagotchi.db");
+const DB_PATH = path.join(DATA_DIR, "globlet.db");
 const MARKER = path.join(DATA_DIR, ".hindsight-backfilled");
 
 const force = process.argv.includes("--force");
 const baseUrl = process.env.HINDSIGHT_BASE_URL;
-const bankId = process.env.HINDSIGHT_BANK_ID || "claumagotchi-global";
+const bankId = process.env.HINDSIGHT_BANK_ID || "globlet-global";
 
 if (!baseUrl) {
   console.error("[backfill] HINDSIGHT_BASE_URL is not set. Start your Hindsight server first.");
@@ -68,7 +68,7 @@ console.log(`[backfill] retaining ${rows.length} interactions into bank "${bankI
 const client = new HindsightClient({
   baseUrl,
   apiKey: process.env.HINDSIGHT_API_KEY || undefined,
-  userAgent: "claumagotchi-backfill/1.0",
+  userAgent: "globlet-backfill/1.0",
 });
 
 function formatContent(i) {
@@ -91,6 +91,7 @@ for (const row of rows) {
         action_type: row.action_type,
         created_at: row.created_at,
       },
+      tags: ["doc_type:interaction"],
       documentId: row.id,
     });
     ok++;

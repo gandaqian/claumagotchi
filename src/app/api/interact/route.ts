@@ -8,6 +8,7 @@ import {
 import {
   buildInteractionSystemPrompt,
   buildInteractionUserPrompt,
+  buildMemoriesBlock,
   buildWakeBiasLine,
 } from "@/lib/prompts";
 import {
@@ -28,10 +29,16 @@ import { BLOCKED_CANNED_RESPONSE, isBlocked } from "@/lib/moderation";
 import { beginInteract, endInteract, publish } from "@/lib/broadcast";
 import { startHeartbeatOnce } from "@/lib/heartbeat";
 import {
-  recallMemoriesWithTimeout,
+  dedupeMemories,
+  listMemoriesKeyword,
   retainInteraction,
   type RecalledMemory,
 } from "@/lib/memory";
+import {
+  invalidateSessionCache,
+  readSessionCache,
+  warmSessionCache,
+} from "@/lib/memory-cache";
 import type {
   ActionType,
   AmbientMood,
@@ -53,13 +60,36 @@ const MAX_MESSAGE_LEN = 500;
 const MAX_VISITOR_NAME_LEN = 40;
 const RATE_LIMIT_MS = 3000;
 
-// Hard deadline for per-interaction semantic recall. Kept short on purpose:
-// Hindsight recall runs 2-3s under load, which we can't afford on the hot
-// path. The real Hindsight value is in the async paths (reflection,
-// dream consolidation) which run without this timeout. Hot-path wins here
-// are a bonus when Hindsight is idle and recall lands fast.
-const MEMORY_RECALL_TIMEOUT_MS = 300;
-const MEMORY_RECALL_LIMIT = 3;
+// Hot-path memory budget. Semantic recall() is 5-6s on the live sidecar so
+// we never block on it; instead we:
+//   1. fire a fast keyword/substring lookup (25-200ms) against listMemories
+//      to catch named-entity hits this turn ("Marco", "pizza")
+//   2. read the warm session cache (populated async on prior turns and on
+//      /api/state / /api/stream opens) for semantic echoes from last turn
+// The merged top-3 go into the uncached memories system block and are also
+// emitted to the client as an SSE "memory" event so the UI can render the
+// "🧠 remembered …" pill.
+const MEMORY_KEYWORD_TIMEOUT_MS = 400;
+const MEMORY_KEYWORD_LIMIT = 3;
+const MEMORY_CAP = 3;
+
+// Race a promise against a timeout that resolves to an empty array. Used to
+// cap the keyword-lookup wait without adding a new dependency. Clears the
+// timer in finally so we don't leave a dangling setTimeout on the hot path.
+async function raceWithTimeout<T>(
+  p: Promise<T[]>,
+  timeoutMs: number,
+): Promise<T[]> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timer = new Promise<T[]>((resolve) => {
+    timeoutId = setTimeout(() => resolve([] as T[]), timeoutMs);
+  });
+  try {
+    return await Promise.race([p, timer]);
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
+}
 
 // Per-IP rate limit — in-memory, single-instance only. Fly.io with
 // `scale count=1` satisfies this. Do not scale horizontally without moving
@@ -491,17 +521,23 @@ export async function POST(req: NextRequest) {
       };
       const interaction_id = clientId ?? randomUUID();
       try {
-        // Kick off semantic recall early so it's already in flight by the
-        // time we need it. 250ms race timeout in the wrapper bounds added
-        // latency. Skip when there's no message (pure actions like feed/play).
-        const recallQuery = (message ?? "").trim();
-        const recallPromise: Promise<RecalledMemory[]> = recallQuery
-          ? recallMemoriesWithTimeout(
-              recallQuery,
-              MEMORY_RECALL_LIMIT,
-              MEMORY_RECALL_TIMEOUT_MS,
+        // Two fast memory channels, neither of which blocks on semantic recall:
+        //   A) keyword lookup with a 400ms timeout (usually 25-200ms),
+        //   B) warm session cache (populated async on prior turns / state opens).
+        // Semantic recall itself runs in reflection + dream + the post-turn
+        // cache warm — not here.
+        // Only `talk` carries a query worth recalling against; pure actions
+        // like feed/play don't need memory, and emitting a MemoryPill under
+        // "clau mlem'd the jam" reads weird.
+        const recallQuery = action === "talk" ? (message ?? "").trim() : "";
+        const visitorKey = visitor_name !== "anonymous" ? visitor_name : ip;
+        const keywordPromise: Promise<RecalledMemory[]> = recallQuery
+          ? raceWithTimeout(
+              listMemoriesKeyword(recallQuery, MEMORY_KEYWORD_LIMIT),
+              MEMORY_KEYWORD_TIMEOUT_MS,
             )
           : Promise.resolve([]);
+        const cachedMemories = action === "talk" ? readSessionCache(visitorKey) : [];
 
         // Short read: snapshot for prompt building.
         const snapshot = getCreature();
@@ -536,14 +572,27 @@ export async function POST(req: NextRequest) {
             },
           };
         } else {
-          // Await whatever Hindsight returned in our overlap window.
-          const recalled = await recallPromise;
-          const memoryTexts = recalled.map((m) => m.text);
+          // Keyword hits first (they catch named-entity recall this turn),
+          // then semantic cache (echoes from prior turns). dedupe merges by
+          // interactionId so a memory surfaced by both channels appears once.
+          const keywordHits = await keywordPromise;
+          const merged = dedupeMemories([keywordHits, cachedMemories], MEMORY_CAP);
+          const memoryTexts = merged.map((m) => m.text);
           if (memoryTexts.length > 0) {
-            console.log(`[memory:recall] injected ${memoryTexts.length} memories`);
+            const source =
+              keywordHits.length > 0 && cachedMemories.length > 0
+                ? "both"
+                : keywordHits.length > 0
+                  ? "keyword"
+                  : "cache";
+            console.log(
+              `[memory:recall] injected ${memoryTexts.length} memories (source=${source})`,
+            );
+            send("memory", { memories: memoryTexts, source });
           }
 
-          const system = buildInteractionSystemPrompt(snapshot, memoryTexts);
+          const system = buildInteractionSystemPrompt(snapshot);
+          const systemVariable = buildMemoriesBlock(memoryTexts) || undefined; // "" → undefined so no empty block is emitted
           let user = buildInteractionUserPrompt(
             action,
             message ?? null,
@@ -562,7 +611,7 @@ export async function POST(req: NextRequest) {
           let visibleSoFar = "";
           const extract = createResponseFieldExtractor();
           try {
-            const iter = callLLMStream({ system, user, mode: "interact" });
+            const iter = callLLMStream({ system, systemVariable, user, mode: "interact" });
             while (true) {
               const r = await iter.next();
               if (r.done) {
@@ -609,6 +658,7 @@ export async function POST(req: NextRequest) {
                 system:
                   system +
                   "\n\nIMPORTANT: respond ONLY with valid JSON in the exact shape described. No prose, no markdown fences.",
+                systemVariable,
                 user,
                 mode: "interact",
               });
@@ -677,6 +727,16 @@ export async function POST(req: NextRequest) {
         };
         insertInteraction(persistedInteraction);
         void retainInteraction(persistedInteraction);
+
+        // Invalidate this visitor's cache stamp so the upcoming warm call
+        // actually rewarms (vs. being throttled by MIN_REWARM_INTERVAL_MS),
+        // then kick off an async warm seeded by the message that was just
+        // said. By the time this visitor sends their next turn (seconds later),
+        // the cache will usually be populated from this recall.
+        if (recallQuery) {
+          invalidateSessionCache(visitorKey);
+          warmSessionCache(visitorKey, recallQuery);
+        }
         publish({
           type: "interaction",
           interaction: persistedInteraction,

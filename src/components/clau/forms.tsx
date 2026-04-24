@@ -52,7 +52,7 @@ export function actionBodyAnim(kind: ActionKind): string | undefined {
   }
 }
 
-export type FormKey = "claumagotchi";
+export type FormKey = "globlet";
 
 interface FormDef {
   name: FormKey;
@@ -89,27 +89,27 @@ const PIXEL_COLORS: Record<string, string> = {
 // Eye positions per form. Used by face patches to swap eye pixels or place
 // nearby decorations (tears, cheek highlights).
 const FORM_EYE_POSITIONS: Record<FormKey, { row: number; leftCol: number; rightCol: number }> = {
-  claumagotchi: { row: 6, leftCol: 3, rightCol: 8 },
+  globlet: { row: 6, leftCol: 3, rightCol: 8 },
 };
 
 // Char each form uses to "close" (blink/sleep) the eye — matches the
 // surrounding face color so the eye disappears into the skin.
 const FORM_CLOSED_EYE: Record<FormKey, string> = {
-  claumagotchi: "O",
+  globlet: "O",
 };
 
 // Mouth position per form — where to draw the lip-sync open-mouth cell when
 // the creature is speaking. Tuned to each form's face proportions so the
 // "beep beep" mouth sits naturally under the eyes.
 const FORM_MOUTH_POS: Record<FormKey, { row: number; col: number }> = {
-  claumagotchi: { row: 7, col: 5 },
+  globlet: { row: 7, col: 5 },
 };
 
 // Row each form's mouth lives on. Used by smile/frown to paint a mouth curve.
 // Some forms have no explicit mouth in the base grid — we paint onto the
 // nearest face row; setChar bails safely on "." cells.
 const FORM_MOUTH_ROW: Record<FormKey, number> = {
-  claumagotchi: 7,
+  globlet: 7,
 };
 
 // Replace a single char in a grid row. Keeps string length identical (12 cols).
@@ -315,9 +315,9 @@ function applyFacePatch(
   }
 }
 
-const ClaumagotchiForm: FormDef = {
-  name: "claumagotchi",
-  label: "claumagotchi",
+const GlobletForm: FormDef = {
+  name: "globlet",
+  label: "globlet",
   subtitle: "the only pet on the internet",
   // Top 2 rows = antenna region. earRows splits them onto the ear-twitch
   // layer so the 2 dark rays at the top of the head sway with the same
@@ -391,7 +391,7 @@ function useKeyframeGuard() {
       if (count === 0) {
         // eslint-disable-next-line no-console
         console.error(
-          "[Claumagotchi] CSS @keyframes clau-* were stripped from output. " +
+          "[Globlet] CSS @keyframes clau-* were stripped from output. " +
           "Check that src/app/globals.css still contains the `@theme {}` block " +
           "near the top of the file — without it Tailwind v4 tree-shakes our keyframes " +
           "and the creature becomes a silent statue.",
@@ -403,10 +403,10 @@ function useKeyframeGuard() {
 }
 
 export const FORMS: Record<FormKey, FormDef> = {
-  claumagotchi: ClaumagotchiForm,
+  globlet: GlobletForm,
 };
 
-export const FORM_KEYS: FormKey[] = ["claumagotchi"];
+export const FORM_KEYS: FormKey[] = ["globlet"];
 
 interface PixelSpriteProps {
   form: FormKey;
@@ -632,7 +632,7 @@ export function PixelSprite({
     // This guard makes the failure loud instead of subtle.
     // eslint-disable-next-line no-console
     console.error(
-      `[Claumagotchi] Form "${form}" has eyePos.row=${eyePos.row} < earRows=${earRows}. ` +
+      `[Globlet] Form "${form}" has eyePos.row=${eyePos.row} < earRows=${earRows}. ` +
       `Eye tracking will misrender. Either lower earRows or raise eyePos.row.`,
     );
   }

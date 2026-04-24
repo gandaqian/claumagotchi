@@ -5,7 +5,7 @@ description: Invoke the ui-programmer agent to improve layout, add UI components
 
 # /polish-ui
 
-Invoke the **`ui-programmer`** agent (defined in `.claude/agents/ui-programmer.md`) to polish ClaumaGotchi's frontend layout and interaction surface.
+Invoke the **`ui-programmer`** agent (defined in `.claude/agents/ui-programmer.md`) to polish Globlet's frontend layout and interaction surface.
 
 ## When to use
 - Need a new button, toggle, or quick command

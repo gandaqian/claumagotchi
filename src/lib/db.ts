@@ -13,7 +13,7 @@ import type {
 } from "@/types";
 
 const DATA_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "claumagotchi.db");
+const DB_PATH = path.join(DATA_DIR, "globlet.db");
 const SEED_SOUL_PATH = path.join(DATA_DIR, "seed", "soul.md");
 
 let _db: Database.Database | null = null;

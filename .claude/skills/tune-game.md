@@ -5,7 +5,7 @@ description: Invoke the gameplay-programmer agent to balance stats, add actions,
 
 # /tune-game
 
-Invoke the **`gameplay-programmer`** agent (defined in `.claude/agents/gameplay-programmer.md`) to tune ClaumaGotchi's mechanics — stat curves, action effects, mood derivation, stage transitions.
+Invoke the **`gameplay-programmer`** agent (defined in `.claude/agents/gameplay-programmer.md`) to tune Globlet's mechanics — stat curves, action effects, mood derivation, stage transitions.
 
 ## When to use
 - Hunger / energy decays too fast or too slow
@@ -24,6 +24,16 @@ Invoke the **`gameplay-programmer`** agent (defined in `.claude/agents/gameplay-
 - `src/lib/heartbeat.ts` — ambient beat cadence (server-side creature idle loop)
 
 ## Key constants (current values — source of truth)
+
+### Server-side passive decay (`settleStats()` in `db.ts`, applied on every `getCreature()` read)
+| Stat      | Awake          | Sleeping       |
+|-----------|---------------:|---------------:|
+| energy    | -0.8/min       | +8/min (regen) |
+| hunger    | -1.2/min       | -1.2/min       |
+| happiness | -0.4/min       | -0.4/min       |
+
+Rates: energy 100→0 in ~2h awake; sleeping regen 0→100 in ~12min; hunger 100→0 in ~80min.
+Not persisted on read — committed by next `updateCreature()`.
 
 ### Client-side stat decay (`useClau` in `ClauApp.tsx`, per 3.5s tick)
 | Stat   | Decay/tick | While sleeping |

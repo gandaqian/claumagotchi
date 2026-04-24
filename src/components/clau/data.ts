@@ -1,4 +1,4 @@
-// Shared data + helpers for the Claumagotchi UI.
+// Shared data + helpers for the Globlet UI.
 // Ported from the design prototype's shared.jsx.
 
 import type { ReactionFace } from "@/types";

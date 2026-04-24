@@ -18,7 +18,12 @@ import {
   buildDreamPrompt,
 } from "@/lib/prompts";
 import { callLLM } from "@/lib/llm";
-import { recallMemories, type RecalledMemory } from "@/lib/memory";
+import {
+  formatRecalledEchoes,
+  recallMemories,
+  retainDream,
+  type RecalledMemory,
+} from "@/lib/memory";
 import type { Dream, DreamTriggerReason, Interaction } from "@/types";
 
 // Thresholds are module-level constants so they can be tuned in one place.
@@ -74,11 +79,6 @@ async function fetchEchoes(seed: string): Promise<RecalledMemory[]> {
   if (candidates.length === 0) return [];
   const shuffled = candidates.slice().sort(() => Math.random() - 0.5);
   return shuffled.slice(0, 2);
-}
-
-function formatRecalledEchoes(items: RecalledMemory[]): string {
-  if (items.length === 0) return "";
-  return items.map((m, idx) => `${idx + 1}. ${m.text}`).join("\n");
 }
 
 export async function dreamInternal(
@@ -192,10 +192,17 @@ async function runDreamCycle(
   };
   insertDream(remDream);
 
+  // Retain the REM narrative into Hindsight as its own tagged document so the
+  // creature can later recall what it dreamt about, not just what happened.
+  // Skip on REM failure (the sentinel "layers. squelch…" isn't a real memory).
+  if (remSucceeded) {
+    void retainDream(remDream);
+  }
+
   // Emit a synthetic interactions row so the dream surfaces in the public
   // activity feed alongside real interactions. action_type='dream' and
   // visitor_name='clau' mark it as creature-origin rather than visitor-origin.
-  // Skip this row on REM failure so a MiniMax outage doesn't spam the feed
+  // Skip this row on REM failure so an LLM outage doesn't spam the feed
   // with "layers. squelch. the dream slipped away…" sentinels — the dream
   // row stays in the dreams table for debugging, but the public feed stays
   // clean.

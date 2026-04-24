@@ -1,6 +1,6 @@
 "use client";
 
-// The main Claumagotchi app — public tamagotchi with chat-driven commands.
+// The main Globlet app — public tamagotchi with chat-driven commands.
 // Left: big LCD screen with pixel pet + stats + live indicator + real viewer count.
 // Right: chat feed (real cross-visitor interactions polled from /api/feed +
 // your messages + clau utterances) + input that accepts slash commands
@@ -33,9 +33,11 @@ import {
   EmotionOverlay,
 } from "./overlays";
 import { EvolutionCeremony } from "./EvolutionCeremony";
+import { MemoryPill } from "./MemoryPill";
 import { playSound, setMuted, isMuted, loadMutedPref } from "../../lib/sound";
 import type {
   AmbientBeat,
+  Creature,
   Reaction,
   ReactionBody,
   ReactionFace,
@@ -75,6 +77,7 @@ interface ClauState {
   act: (kind: ActKind) => void;
   toggleSleep: () => void;
   reset: () => void;
+  syncStats: (s: Partial<Stats>) => void;
   triggerMood: (mood: MoodKey, durMs?: number) => void;
 }
 
@@ -134,16 +137,19 @@ function useClau(ns: string): ClauState {
   }, [sleeping, stats.energy, mood]);
 
   // Passive decay — wrap in a transition so the tick doesn't interrupt
-  // active sprite animations or chat scrolling.
+  // active sprite animations or chat scrolling. Rates tuned 4× slower than
+  // the original (hunger 0.7→0.18, joy 0.35→0.09, energy 0.45→0.12) so a
+  // returning visitor can find the creature content, not in crisis. Full
+  // hunger drain now takes ~33min of active idle instead of ~8min.
   useEffect(() => {
     const id = setInterval(() => {
       startTransition(() => {
         setStats((s) => ({
-          hunger: Math.max(0, s.hunger - (sleeping ? 0.25 : 0.7)),
-          joy: Math.max(0, s.joy - (sleeping ? 0.08 : 0.35)),
+          hunger: Math.max(0, s.hunger - (sleeping ? 0.06 : 0.18)),
+          joy: Math.max(0, s.joy - (sleeping ? 0.02 : 0.09)),
           energy: sleeping
             ? Math.min(100, s.energy + 2.2)
-            : Math.max(0, s.energy - 0.45),
+            : Math.max(0, s.energy - 0.12),
           bond: s.bond,
         }));
         setAge((a) => a + 1);
@@ -193,6 +199,10 @@ function useClau(ns: string): ClauState {
     });
   }, []);
 
+  const syncStats = useCallback((s: Partial<Stats>) => {
+    setStats((prev) => ({ ...prev, ...s }));
+  }, []);
+
   const toggleSleep = useCallback(() => setSleeping((v) => !v), []);
 
   const reset = useCallback(() => {
@@ -223,6 +233,7 @@ function useClau(ns: string): ClauState {
     age,
     sleeping,
     act,
+    syncStats,
     toggleSleep,
     reset,
     triggerMood,
@@ -231,10 +242,18 @@ function useClau(ns: string): ClauState {
 
 // ── Chat message model ──────────────────────────────────────────
 
+type MemorySource = "cache" | "keyword" | "both";
+
 type ChatMsg =
   | { id?: number; kind: "sys"; t: string }
   | { id?: number; kind: "star"; t: string }
-  | { id?: number; kind: "clau"; t: string }
+  | {
+      id?: number;
+      kind: "clau";
+      t: string;
+      memories?: string[];
+      memorySource?: MemorySource;
+    }
   | { id?: number; kind: "dream"; t: string }
   | { id?: number; kind: "you"; name: string; t: string }
   | { id?: number; kind: "viewer"; name: string; color: string; t: string };
@@ -352,6 +371,9 @@ function ChatRow({ m }: { m: ChatMsg }) {
         <div style={{ fontSize: 13.5, color: CLAU.paper, lineHeight: 1.35 }}>
           {m.t}
         </div>
+        {m.memories && m.memories.length > 0 && (
+          <MemoryPill memories={m.memories} source={m.memorySource} />
+        )}
       </div>
     );
   }
@@ -460,7 +482,7 @@ interface Tweaks {
 }
 
 const DEFAULT_TWEAKS: Tweaks = {
-  form: "claumagotchi",
+  form: "globlet",
   moodOverride: null,
 };
 
@@ -470,7 +492,13 @@ function useTweaks(): [Tweaks, (patch: Partial<Tweaks>) => void] {
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("clau:tweaks");
-      if (raw) setTw({ ...DEFAULT_TWEAKS, ...JSON.parse(raw) });
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<Tweaks>;
+      // Earlier versions of the app shipped multiple form keys; stale
+      // localStorage values like form="claumagotchi" now crash the render
+      // because FORMS only knows "globlet". Validate and fall back.
+      const safeForm = parsed.form && parsed.form in FORMS ? parsed.form : DEFAULT_TWEAKS.form;
+      setTw({ ...DEFAULT_TWEAKS, ...parsed, form: safeForm, moodOverride: null });
     } catch {
       // noop
     }
@@ -480,7 +508,7 @@ function useTweaks(): [Tweaks, (patch: Partial<Tweaks>) => void] {
     setTw((cur) => {
       const next = { ...cur, ...patch };
       try {
-        window.localStorage.setItem("clau:tweaks", JSON.stringify(next));
+        window.localStorage.setItem("clau:tweaks", JSON.stringify({ ...next, moodOverride: null }));
       } catch {
         // noop
       }
@@ -721,8 +749,6 @@ const styles: Record<string, CSSProperties> = {
     position: "fixed",
     inset: 0,
     background: "#1c1a18",
-    display: "grid",
-    gridTemplateColumns: "minmax(0,1fr) 400px",
     fontFamily: "'Space Grotesk', -apple-system, sans-serif",
     color: CLAU.paper,
     overflow: "hidden",
@@ -913,8 +939,6 @@ const styles: Record<string, CSSProperties> = {
     transition: "all .12s",
   },
   right: {
-    display: "flex",
-    flexDirection: "column",
     background: "#111",
     borderLeft: "1px solid rgba(255,243,230,.08)",
     minHeight: 0,
@@ -1162,11 +1186,17 @@ function Inner() {
   // after mount registers as "new" (good for hot reloads during dev).
   const lastSeenDreamIdRef = useRef<string | null>(null);
   const dreamSeenOnMount = useRef(false);
+  // One-shot: hydrate stats + mood from server on first successful /api/state
+  // poll so stale localStorage values don't persist across sessions.
+  const hasSyncedStatsRef = useRef(false);
   useEffect(() => {
     let mounted = true;
     const pull = async () => {
       try {
-        const r = await fetch("/api/state");
+        const v = visitorNameRef.current;
+        const qs =
+          v && v.trim().length > 0 ? `?visitor=${encodeURIComponent(v)}` : "";
+        const r = await fetch(`/api/state${qs}`);
         if (!r.ok) return;
         const d = await r.json();
         if (!mounted) return;
@@ -1174,6 +1204,23 @@ function Inner() {
         setTotalInteractions(d.creature?.total_interactions ?? 0);
         setServerStage(d.creature?.stage ?? null);
         setServerAgeHours(d.creature?.age_hours ?? null);
+        // One-shot stat + mood hydration from server so stale localStorage
+        // values are replaced on every fresh page load.
+        if (!hasSyncedStatsRef.current && d.creature) {
+          hasSyncedStatsRef.current = true;
+          const c = d.creature as Creature;
+          latest.current.clau.syncStats({
+            hunger: c.hunger,
+            energy: c.energy,
+            joy: c.happiness,
+          });
+          // No moodLockRef guard here: at mount the SSE connection hasn't
+          // opened yet, so no ambient beat can be in-flight to overwrite.
+          // The 1000ms lock is safe for this initial hydration.
+          if (c.mood && MOOD_KEYS.includes(c.mood as MoodKey)) {
+            latest.current.clau.triggerMood(c.mood as MoodKey, 1000);
+          }
+        }
         // Surface a fresh dream as a chat-feed message — but only if it's
         // genuinely new this session. On mount we record the current dream
         // id without pushing, so reloading the page doesn't re-announce an
@@ -1243,10 +1290,70 @@ function Inner() {
     }
   }, []);
 
+  const hasReceivedFirstReplyRef = useRef(false);
+
   const [msgs, setMsgs] = useState<ChatMsg[]>(() => [
     { kind: "sys", t: "you joined the stream. clau doesn't notice yet." },
     { kind: "sys", t: "type /help for commands, or just say something." },
   ]);
+  // Seed the chat with the last few cross-visitor interactions on mount so a
+  // fresh visitor lands in a living room instead of silence. Ids get
+  // registered in seenFeedIds and sinceIsoRef is advanced to the newest
+  // row's timestamp so the SSE subscription and poller don't re-render the
+  // same rows live.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch("/api/feed?limit=8");
+        if (!r.ok) return;
+        const { interactions } = (await r.json()) as {
+          interactions: Array<{
+            id: string;
+            visitor_name: string | null;
+            action_type: string;
+            message: string | null;
+            creature_response: string | null;
+            created_at: string;
+          }>;
+        };
+        if (cancelled || !Array.isArray(interactions) || interactions.length === 0) return;
+        const ordered = [...interactions].reverse();
+        const seeded: ChatMsg[] = [];
+        // Negative ids keep seed rows distinct from live push() ids (which are
+        // Date.now()+Math.random() — positive). Using Date.now()+Math.random()
+        // in a tight synchronous loop collides at the 4th decimal because the
+        // float has only ~13 fractional bits left after the 12-digit epoch.
+        let seedIdx = 0;
+        for (const it of ordered) {
+          seenFeedIds.current.add(it.id);
+          if (it.created_at > sinceIsoRef.current) sinceIsoRef.current = it.created_at;
+          const name = it.visitor_name || "anonymous";
+          const msgText = it.message ?? `[${it.action_type}]`;
+          seeded.push({
+            kind: "viewer",
+            name,
+            color: viewerColor(name),
+            t: msgText,
+            id: -(++seedIdx),
+          });
+          if (it.creature_response) {
+            seeded.push({
+              kind: "clau",
+              t: it.creature_response,
+              id: -(++seedIdx),
+            });
+          }
+        }
+        setMsgs((ms) => [...seeded, ...ms]);
+      } catch {
+        // Seeding is a nicety; don't block the UI if /api/feed is unreachable.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // True while a /api/interact POST is in flight — drives the typing-dots row
   // pinned at the bottom of the chat feed. Cleaner than a sentinel chat row.
   const [isThinking, setIsThinking] = useState(false);
@@ -1287,8 +1394,16 @@ function Inner() {
 
   const push = useCallback((m: ChatMsg): number => {
     const id = Date.now() + Math.random();
+    // Capture whether this is the first CLAU message OUTSIDE setMsgs so the
+    // ref mutation doesn't happen inside a state-updater (React 19 dev mode
+    // double-invokes updaters, which would flip the ref on the discarded run).
+    const isFirstClau = m.kind === "clau" && !hasReceivedFirstReplyRef.current;
+    if (isFirstClau) hasReceivedFirstReplyRef.current = true;
     setMsgs((ms) => {
-      const next = [...ms, { ...m, id }];
+      const base = isFirstClau
+        ? ms.filter((r) => !(r.kind === "sys" && r.t.startsWith("you joined the stream")))
+        : ms;
+      const next = [...base, { ...m, id }];
       return next.length > 80 ? next.slice(-80) : next;
     });
     // Lip-sync only for clau speech — not system messages, not user input.
@@ -1310,6 +1425,22 @@ function Inner() {
       ),
     );
   }, []);
+
+  // Attach recalled memories to a clau message (the ghost bubble). Rendered
+  // as the MemoryPill under the reply so the visitor sees that their words
+  // triggered semantic recall — the visible surface of the memory stack.
+  const patchMsgMemories = useCallback(
+    (id: number, memories: string[], source?: MemorySource) => {
+      setMsgs((ms) =>
+        ms.map((m) =>
+          m.id === id && m.kind === "clau"
+            ? ({ ...m, memories, memorySource: source } as ChatMsg)
+            : m,
+        ),
+      );
+    },
+    [],
+  );
 
   const feedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1547,7 +1678,10 @@ function Inner() {
   // (LLM-generated heartbeat beats every ~12s). Both render through the same
   // reaction primitives the LLM already uses for replies on /api/interact.
   useEffect(() => {
-    const es = new EventSource("/api/stream");
+    const v = visitorNameRef.current;
+    const qs =
+      v && v.trim().length > 0 ? `?visitor=${encodeURIComponent(v)}` : "";
+    const es = new EventSource(`/api/stream${qs}`);
     es.onmessage = (ev) => {
       try {
         const event = JSON.parse(ev.data) as
@@ -1714,7 +1848,7 @@ function Inner() {
         });
         if (!r.ok || !r.body) {
           setIsThinking(false);
-          patchMsgText(ghostId, `(clau is napping — status ${r.status})`);
+          patchMsgText(ghostId, "(clau is mid-thought — try again in a moment)");
           return;
         }
         const reader = r.body.getReader();
@@ -1747,6 +1881,11 @@ function Inner() {
                   triggerLipSync(900);
                 }
               }
+            } else if (evt === "memory") {
+              const p = payload as { memories?: string[]; source?: MemorySource };
+              if (p.memories && p.memories.length > 0) {
+                patchMsgMemories(ghostId, p.memories, p.source);
+              }
             } else if (evt === "done") {
               doneFrame = payload as DoneFrame;
             } else if (evt === "error") {
@@ -1769,7 +1908,7 @@ function Inner() {
         patchMsgText(ghostId, "(offline — clau will reply when the network comes back)");
       }
     },
-    [push, patchMsgText, rememberSelfId, triggerLipSync],
+    [push, patchMsgText, patchMsgMemories, rememberSelfId, triggerLipSync],
   );
 
   const postSlashAction = useCallback(
@@ -1869,7 +2008,7 @@ function Inner() {
   const quickCmds = ["/feed", "/play", "/pet", "/clean", "/walk", "/train", "/sleep"];
 
   return (
-    <div style={styles.root}>
+    <div style={styles.root} className="clau-root">
       <div style={styles.left}>
         <div style={styles.topRow}>
           <div>
@@ -1893,7 +2032,7 @@ function Inner() {
                 c
               </div>
               <div>
-                <div style={styles.wordmark}>claumagotchi</div>
+                <div style={styles.wordmark}>globlet</div>
                 <div style={styles.sub}>public pet · 24/7 · always orange</div>
               </div>
             </div>
@@ -2099,7 +2238,7 @@ function Inner() {
         </div>
       </div>
 
-      <div style={styles.right}>
+      <div style={styles.right} className="clau-feed-col">
         <div style={styles.chatHeader}>
           <span>public chat</span>
           <span>

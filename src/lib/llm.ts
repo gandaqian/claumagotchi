@@ -1,28 +1,21 @@
-import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 
-// MiniMax is OpenAI-compatible at /v1/chat/completions — we use the openai
-// SDK with a baseURL override. No custom HTTP client needed.
-//
-// Models are env-configurable so we can swap to cheaper/faster tiers without
-// a redeploy. Fast tier handles per-interaction replies; reflect tier runs
-// every ~30 interactions and rewrites the SOUL.
+// Anthropic Claude via the official SDK. Fast tier handles per-interaction
+// replies; reflect tier runs every ~30 interactions and rewrites the SOUL.
+// Both default to Haiku 4.5 — cheap and fast enough for a creature. Bump
+// reflect to `claude-sonnet-4-6` via env if you want richer SOUL rewrites.
 export const MODELS = {
-  fast: process.env.MINIMAX_FAST_MODEL ?? "MiniMax-M2.7-highspeed",
-  reflect: process.env.MINIMAX_REFLECT_MODEL ?? "MiniMax-M2.7",
+  fast: process.env.ANTHROPIC_FAST_MODEL ?? "claude-haiku-4-5",
+  reflect: process.env.ANTHROPIC_REFLECT_MODEL ?? "claude-haiku-4-5",
 } as const;
 
-const DEFAULT_BASE_URL = "https://api.minimax.io/v1";
+let _client: Anthropic | null = null;
 
-let _client: OpenAI | null = null;
-
-export function getLLM(): OpenAI {
+export function getLLM(): Anthropic {
   if (!_client) {
-    const apiKey = process.env.MINIMAX_API_KEY;
-    if (!apiKey) throw new Error("MINIMAX_API_KEY is not set");
-    _client = new OpenAI({
-      apiKey,
-      baseURL: process.env.MINIMAX_BASE_URL ?? DEFAULT_BASE_URL,
-    });
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not set");
+    _client = new Anthropic({ apiKey });
   }
   return _client;
 }
@@ -31,14 +24,17 @@ export type CallMode = "interact" | "reflect";
 
 export interface CallLLMOpts {
   system: string;
+  // Optional variable content (e.g. recalled memories) passed as a second
+  // uncached system block so the stable `system` prefix keeps hitting the cache.
+  systemVariable?: string;
   user: string;
   mode: CallMode;
   maxTokens?: number;
   temperature?: number;
 }
 
-// Mock responses used when MINIMAX_API_KEY is unset, so devs can poke at the
-// UI without a key. Cycles through the list deterministically.
+// Mock responses used when ANTHROPIC_API_KEY is unset, so devs can poke at
+// the UI without a key. Cycles through the list deterministically.
 const INTERACT_STUBS: string[] = [
   `{"response":"ooo hello friend, i am vibrating slightly","mood_shift":"happier","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":1},"reaction":{"face":"starry","body":"hop","particles":"sparks","sound":"chirp"}}`,
   `{"response":"my soul is an onion and nobody understands","mood_shift":"more_chaotic","learned_something":"onions have layers","personality_deltas":{"curious":0,"humorous":0,"philosophical":2,"chaotic":2,"affectionate":0},"reaction":{"face":"swirl","body":"spin","particles":"question_marks","sound":"sigh"}}`,
@@ -48,10 +44,10 @@ const INTERACT_STUBS: string[] = [
   `{"response":"the word 'squelch' has entered me and will not leave","mood_shift":"more_excited","learned_something":"the word 'squelch'","personality_deltas":{"curious":2,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":0},"reaction":{"face":"smile","body":"wiggle","particles":"confetti","sound":"giggle"}}`,
 ];
 
-const REFLECT_STUB = `# CLAUMAGOTCHI — SOUL
+const REFLECT_STUB = `# GLOBLET — SOUL
 
 ## Identity
-You are Claumagotchi, still small but no longer empty.
+You are Globlet, still small but no longer empty.
 
 ## Voice
 Curious, a little playful. You have started to say "squelch" when excited.
@@ -81,80 +77,70 @@ let _stubIdx = 0;
 
 function mockResponse(mode: CallMode): string {
   if (mode === "reflect") {
-    console.log("[llm:mock] reflect (no MINIMAX_API_KEY set)");
+    console.log("[llm:mock] reflect (no ANTHROPIC_API_KEY set)");
     return REFLECT_STUB;
   }
   const idx = _stubIdx % INTERACT_STUBS.length;
   _stubIdx++;
-  console.log("[llm:mock] interact", idx, "(no MINIMAX_API_KEY set)");
+  console.log("[llm:mock] interact", idx, "(no ANTHROPIC_API_KEY set)");
   return INTERACT_STUBS[idx];
 }
 
-// MiniMax-M2.x are reasoning models — they emit <think>...</think> blocks
-// inline in `content` before the actual reply. Strip them so downstream JSON
-// parsers see clean output. Handles both closed and unclosed think tags
-// (defensive: truncated reasoning shouldn't swallow the reply).
-function stripThinkBlocks(s: string): string {
-  return s.replace(/<think>[\s\S]*?<\/think>\s*/gi, "").replace(/<think>[\s\S]*$/i, "").trim();
+// Build system blocks. The stable prefix (SOUL + rules) is marked ephemeral
+// for Anthropic's 5-min prompt cache (~0.1× token rate on hits). The optional
+// variable block (recalled memories) is left uncached so the stable prefix
+// always matches — memories change per turn, and injecting them into the same
+// block would bust the cache on every request that returns any results.
+function systemBlocks(stable: string, variable?: string): Anthropic.TextBlockParam[] {
+  const blocks: Anthropic.TextBlockParam[] = [
+    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
+  ];
+  if (variable) {
+    blocks.push({ type: "text", text: variable });
+  }
+  return blocks;
 }
 
 export async function callLLM(opts: CallLLMOpts): Promise<string> {
   const {
     system,
+    systemVariable,
     user,
     mode,
-    // M2.x are reasoning models and burn ~50-300 tokens on <think> before
-    // producing the reply. Interact replies are 1–3 sentences. 900 covers
-    // the common case (reasoning + JSON reply) while still cutting a good
-    // chunk of runway off the old 1500 budget that the model was eagerly
-    // filling with over-thinking. Reflect rewrites the full SOUL — still
-    // needs the 2048 cap.
-    maxTokens = mode === "reflect" ? 2048 : 900,
-    // MiniMax accepts temperature in (0, 1]. Zero is rejected. 0.7 is a
-    // reasonable "creative but coherent" default for a creature.
+    maxTokens = mode === "reflect" ? 2048 : 1800,
     temperature = 0.7,
   } = opts;
 
-  if (!process.env.MINIMAX_API_KEY) return mockResponse(mode);
+  if (!process.env.ANTHROPIC_API_KEY) return mockResponse(mode);
 
   const client = getLLM();
   const model = mode === "reflect" ? MODELS.reflect : MODELS.fast;
 
-  // SOUL doc is injected at the TOP of the system message so it sits at the
-  // stable prefix of our prompt. MiniMax does implicit prompt caching at
-  // >=512 input tokens (cache-hit tokens billed ~10% of input rate), so the
-  // soul naturally becomes a cache hit on repeat interactions.
-  const response = await client.chat.completions.create({
+  const response = await client.messages.create({
     model,
-    max_completion_tokens: maxTokens,
+    max_tokens: maxTokens,
     temperature,
-    messages: [
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ],
+    system: systemBlocks(system, systemVariable),
+    messages: [{ role: "user", content: user }],
   });
 
-  const choice = response.choices[0];
-  const content = choice?.message?.content;
-  if (typeof content === "string" && content.length > 0) {
-    const cleaned = stripThinkBlocks(content);
-    if (cleaned.length === 0) {
-      console.warn("[llm] response was pure reasoning, no reply after strip — returning empty string");
-    }
-    return cleaned;
+  let out = "";
+  for (const block of response.content) {
+    if (block.type === "text") out += block.text;
   }
-  console.warn(
-    "[llm] empty or non-string content — returning empty string; downstream will fall back",
-  );
-  return "";
+  if (out.length === 0) {
+    console.warn(
+      "[llm] empty response content — returning empty string; downstream will fall back",
+    );
+  }
+  return out;
 }
 
-// Streaming variant for /api/interact. Emits raw content chunks as they
-// arrive. Consumer is responsible for stripping <think> blocks and
-// extracting the JSON `response` field — we don't do it here because the
-// streaming JSON extractor is state-machine-ish and belongs on the route.
+// Streaming variant for /api/interact. Emits raw text deltas as they arrive.
+// Consumer is responsible for extracting the JSON `response` field — we
+// don't do it here because the streaming JSON extractor is state-machine-ish
+// and belongs on the route.
 export interface StreamChunk {
-  // Raw delta content from the model (may include <think>, JSON, etc.).
   delta: string;
 }
 
@@ -163,15 +149,16 @@ export async function* callLLMStream(
 ): AsyncGenerator<StreamChunk, string, void> {
   const {
     system,
+    systemVariable,
     user,
     mode,
-    maxTokens = mode === "reflect" ? 2048 : 900,
+    maxTokens = mode === "reflect" ? 2048 : 1800,
     temperature = 0.7,
   } = opts;
 
-  if (!process.env.MINIMAX_API_KEY) {
-    // Mock mode: chunk the stub into ~12-char pieces so dev-UI gets the same
-    // streaming feel as production.
+  if (!process.env.ANTHROPIC_API_KEY) {
+    // Mock mode: chunk the stub so dev-UI gets the same streaming feel as
+    // production.
     const full = mockResponse(mode);
     for (let i = 0; i < full.length; i += 12) {
       yield { delta: full.slice(i, i + 12) };
@@ -183,23 +170,22 @@ export async function* callLLMStream(
   const client = getLLM();
   const model = mode === "reflect" ? MODELS.reflect : MODELS.fast;
 
-  const stream = await client.chat.completions.create({
+  const stream = client.messages.stream({
     model,
-    max_completion_tokens: maxTokens,
+    max_tokens: maxTokens,
     temperature,
-    stream: true,
-    messages: [
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ],
+    system: systemBlocks(system, systemVariable),
+    messages: [{ role: "user", content: user }],
   });
 
   let full = "";
-  for await (const chunk of stream) {
-    const delta = chunk.choices?.[0]?.delta?.content ?? "";
-    if (typeof delta === "string" && delta.length > 0) {
-      full += delta;
-      yield { delta };
+  for await (const event of stream) {
+    if (
+      event.type === "content_block_delta" &&
+      event.delta.type === "text_delta"
+    ) {
+      full += event.delta.text;
+      yield { delta: event.delta.text };
     }
   }
   return full;
