@@ -53,12 +53,12 @@ const MAX_MESSAGE_LEN = 500;
 const MAX_VISITOR_NAME_LEN = 40;
 const RATE_LIMIT_MS = 3000;
 
-// Hard deadline for per-interaction semantic recall. Hindsight on local
-// embeddings + embedded Postgres currently takes ~1.5-2s per recall, so a
-// 250ms budget always loses. Bumped to 1800ms so the common case actually
-// injects memories; worst-case we add that straight to the reply (LLM is
-// already 5-15s, so it's noticeable but not dramatic).
-const MEMORY_RECALL_TIMEOUT_MS = 1800;
+// Hard deadline for per-interaction semantic recall. Kept short on purpose:
+// Hindsight recall runs 2-3s under load, which we can't afford on the hot
+// path. The real Hindsight value is in the async paths (reflection,
+// dream consolidation) which run without this timeout. Hot-path wins here
+// are a bonus when Hindsight is idle and recall lands fast.
+const MEMORY_RECALL_TIMEOUT_MS = 300;
 const MEMORY_RECALL_LIMIT = 3;
 
 // Per-IP rate limit — in-memory, single-instance only. Fly.io with
