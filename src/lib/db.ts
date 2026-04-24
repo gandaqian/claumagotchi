@@ -159,38 +159,83 @@ function rowToCreature(row: CreatureRow): Creature {
   };
 }
 
+// Passive decay/regen applied between interactions. Called from getCreature
+// so every read sees a settled view, but NOT persisted on read — the next
+// updateCreature will persist whatever state the caller built on top.
+//
+// Mechanic: stats DECAY while the creature is awake (the gameplay-tension
+// loop — leave the creature alone and it gets hungry/tired/sad). Energy
+// REGENS only while mood === "sleeping" — the explicit /sleep path is the
+// only route back to full rest. Hunger and happiness always decay; only
+// actions (/feed, /play, /pet, etc.) restore them. Rates are tuned so an
+// idle creature visibly drifts within a few minutes but doesn't crash
+// during a single conversation.
+const ENERGY_DECAY_PER_MIN = 0.8;      // awake: -0.8/min → 100→0 in ~2h
+const ENERGY_REGEN_PER_MIN = 8;        // sleeping: +8/min → 0→100 in ~12min
+const HUNGER_DECAY_PER_MIN = 1.2;      // 100 → 0 in ~80 minutes idle
+const HAPPINESS_DECAY_PER_MIN = 0.4;   // slow drain
+function settleStats(c: Creature): Creature {
+  if (!c.last_interaction_at) return c;
+  const msSince = Date.now() - new Date(c.last_interaction_at).getTime();
+  if (!Number.isFinite(msSince) || msSince <= 0) return c;
+  const minutes = msSince / 60_000;
+  if (minutes < 0.05) return c; // <3s, don't bother
+  const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+  // c.mood is typed Mood (legacy) but the DB column is TEXT and routinely
+  // holds AmbientMood values like "sleeping" — compare as string.
+  const sleeping = (c.mood as string) === "sleeping";
+  const energyDelta = sleeping
+    ? minutes * ENERGY_REGEN_PER_MIN
+    : -minutes * ENERGY_DECAY_PER_MIN;
+  return {
+    ...c,
+    energy: clamp(c.energy + energyDelta),
+    hunger: clamp(c.hunger - minutes * HUNGER_DECAY_PER_MIN),
+    happiness: clamp(c.happiness - minutes * HAPPINESS_DECAY_PER_MIN),
+  };
+}
+
 export function getCreature(): Creature {
   const row = getDb()
     .prepare("SELECT * FROM creature WHERE id = 1")
     .get() as CreatureRow;
-  return rowToCreature(row);
+  return settleStats(rowToCreature(row));
 }
 
+// Columns that can be patched. Keep in sync with the Creature type, minus
+// `id` (always 1) and `created_at` (immutable).
+const PATCHABLE_COLUMNS = [
+  "name", "stage", "age_hours", "total_interactions",
+  "mood", "hunger", "energy", "happiness",
+  "personality", "personality_document", "last_interaction_at",
+] as const;
+
 export function updateCreature(patch: Partial<Creature>): Creature {
-  const current = getCreature();
-  const next: Creature = { ...current, ...patch };
-  getDb()
-    .prepare(
-      `UPDATE creature SET
-        name = ?, stage = ?, age_hours = ?, total_interactions = ?,
-        mood = ?, hunger = ?, energy = ?, happiness = ?,
-        personality = ?, personality_document = ?, last_interaction_at = ?
-       WHERE id = 1`,
-    )
-    .run(
-      next.name,
-      next.stage,
-      next.age_hours,
-      next.total_interactions,
-      next.mood,
-      next.hunger,
-      next.energy,
-      next.happiness,
-      JSON.stringify(next.personality),
-      next.personality_document,
-      next.last_interaction_at,
-    );
-  return next;
+  // Partial update: ONLY write the columns present in `patch`. This is
+  // critical because `getCreature()` returns a settled view — if we spread
+  // `{...current, ...patch}` and persist all columns, a heartbeat call
+  // that only wants to change `mood` would end up writing the settled
+  // hunger/energy/happiness too. Without also resetting last_interaction_at,
+  // the next settlement re-applies the full-time decay from the original
+  // baseline → compound decay on every heartbeat tick (observed: NRG
+  // dropping 5 pts per 30s instead of the configured 0.4).
+  const entries: [string, unknown][] = [];
+  const p = patch as Record<string, unknown>;
+  for (const col of PATCHABLE_COLUMNS) {
+    if (!(col in p)) continue;
+    let v = p[col];
+    if (col === "personality") v = JSON.stringify(v);
+    entries.push([col, v]);
+  }
+  if (entries.length > 0) {
+    const setClause = entries.map(([k]) => `${k} = ?`).join(", ");
+    const values = entries.map(([, v]) => v);
+    getDb()
+      .prepare(`UPDATE creature SET ${setClause} WHERE id = 1`)
+      .run(...values);
+  }
+  // Return the post-write view (re-read, settled).
+  return getCreature();
 }
 
 export function insertInteraction(i: Interaction): Interaction {

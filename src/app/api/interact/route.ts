@@ -53,12 +53,12 @@ const MAX_MESSAGE_LEN = 500;
 const MAX_VISITOR_NAME_LEN = 40;
 const RATE_LIMIT_MS = 3000;
 
-// Hard deadline for per-interaction semantic recall. Kicked off early and
-// awaited just before the LLM call — so in the worst case (timeout) this
-// adds 250ms of straight latency to the reply. We eat it because the LLM
-// call itself is 8-10s, so 250ms is <3% of tail latency. When recall wins
-// the race (the common case), cost is whatever Hindsight actually took.
-const MEMORY_RECALL_TIMEOUT_MS = 250;
+// Hard deadline for per-interaction semantic recall. Hindsight on local
+// embeddings + embedded Postgres currently takes ~1.5-2s per recall, so a
+// 250ms budget always loses. Bumped to 1800ms so the common case actually
+// injects memories; worst-case we add that straight to the reply (LLM is
+// already 5-15s, so it's noticeable but not dramatic).
+const MEMORY_RECALL_TIMEOUT_MS = 1800;
 const MEMORY_RECALL_LIMIT = 3;
 
 // Per-IP rate limit — in-memory, single-instance only. Fly.io with
@@ -92,6 +92,7 @@ const VALID_ACTIONS: ReadonlySet<ActionType> = new Set<ActionType>([
   "clean",
   "walk",
   "train",
+  "sleep",
 ]);
 const VALID_MOOD_SHIFTS: ReadonlySet<MoodShift> = new Set<MoodShift>([
   "none",
@@ -420,6 +421,15 @@ function applyActionStats(c: Creature, action: ActionType): Partial<Creature> {
         happiness: clamp(c.happiness + 5),
         energy: clamp(c.energy - 8),
       };
+    case "sleep":
+      // Explicit recovery — knocks energy all the way to 100 and nudges
+      // happiness up a little for the comfort of rest. Hunger untouched:
+      // sleeping doesn't feed you. Pairs with the passive regen in
+      // settleStats() — that's slow-drip, this is the user-controlled lever.
+      return {
+        energy: 100,
+        happiness: clamp(c.happiness + 3),
+      };
     case "talk":
     case "ignore":
     default:
@@ -538,6 +548,7 @@ export async function POST(req: NextRequest) {
             action,
             message ?? null,
             visitor_name,
+            snapshot,
           );
           if (minutesSinceLastDream() < 10) {
             const [latestRem] = getRecentDreams(1, "rem");
@@ -566,8 +577,34 @@ export async function POST(req: NextRequest) {
               }
             }
             payload = parsePayload(rawFull);
+            // If parse failed but we already streamed a visible reply to
+            // the user, SKIP the retry. The reply is already on screen —
+            // firing a second LLM call here just doubles wall-time (was
+            // observed turning 8-10s requests into 15-17s ones). Build a
+            // payload from the stream instead.
+            if (!payload && visibleSoFar.trim().length > 0) {
+              console.log(
+                "[interact] parse failed but stream captured text — skipping retry",
+              );
+              payload = {
+                response: visibleSoFar.trim(),
+                mood_shift: "none",
+                learned_something: null,
+                personality_deltas: {
+                  curious: 0,
+                  humorous: 0,
+                  philosophical: 0,
+                  chaotic: 0,
+                  affectionate: 0,
+                },
+              };
+            }
+            // Only retry when we have nothing — no parseable JSON AND no
+            // streamed text. This is the pure-reasoning-tokens-only case,
+            // where the model burned its entire budget thinking and never
+            // emitted the response field.
             if (!payload) {
-              // Retry once non-streaming with a stricter instruction.
+              console.log("[interact] retry firing — no parseable payload and no streamed text");
               const retry = await callLLM({
                 system:
                   system +
@@ -579,24 +616,6 @@ export async function POST(req: NextRequest) {
             }
           } catch (err) {
             console.error("[interact] callLLMStream failed:", err);
-          }
-          // If parsing still failed but we captured a streamed response via
-          // the extractor (e.g. the JSON envelope got truncated after the
-          // response field closed), preserve that text. It's far better
-          // than showing FALLBACK_PAYLOAD's "stares blankly" line.
-          if (!payload && visibleSoFar.trim().length > 0) {
-            payload = {
-              response: visibleSoFar.trim(),
-              mood_shift: "none",
-              learned_something: null,
-              personality_deltas: {
-                curious: 0,
-                humorous: 0,
-                philosophical: 0,
-                chaotic: 0,
-                affectionate: 0,
-              },
-            };
           }
         }
 

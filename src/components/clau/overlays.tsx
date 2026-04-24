@@ -788,7 +788,8 @@ export function ActionAnim({
     const foods = ["🍎", "🥕", "🍞", "🍊"];
     return (
       <>
-        {/* Phase 1: Bowl slides in (0–600ms), then exits at 1800ms */}
+        {/* Phase 1: Bowl slides in (0–600ms), then exits at 1.9s with a
+            wobblier cubic-bezier so it doesn't slam off-screen. */}
         <div
           style={{
             ...base,
@@ -796,7 +797,7 @@ export function ActionAnim({
             top: cy + 50,
             width: 140,
             height: 40,
-            animation: "clau-bowl-in 0.6s ease-out both, clau-bowl-out 0.8s ease-in 1.8s forwards",
+            animation: "clau-bowl-in 0.6s ease-out both, clau-bowl-out 0.8s cubic-bezier(.4,0,.2,1) 1.9s forwards",
           }}
         >
           <svg viewBox="0 0 140 40" width="140" height="40">
@@ -808,7 +809,8 @@ export function ActionAnim({
             <circle cx="65" cy="9" r="2" fill="#ffd93b" />
           </svg>
         </div>
-        {/* Phase 2: Nom text appears at 600ms */}
+        {/* Phase 2: Nom text appears at 600ms — chomp wobble removed; the
+            body itself chews now (via actionBodyAnim → clau-body-chew). */}
         <div
           style={{
             ...base,
@@ -817,21 +819,22 @@ export function ActionAnim({
             fontFamily: "'VT323',monospace",
             fontSize: 22,
             color: "#2e3a1f",
-            animation: "clau-nom-in .3s ease-out 0.6s backwards, clau-chomp .5s ease-in-out 0.6s infinite",
-            animationFillMode: "backwards, none",
+            animation: "clau-nom-in .3s ease-out 0.6s backwards",
+            animationFillMode: "backwards",
             letterSpacing: ".1em",
           }}
         >
           *nom nom nom*
         </div>
-        {/* Phase 2b: Food emojis rise from bowl at 800ms */}
+        {/* Phase 2b: Food emojis lift from bowl rim toward mouth, hold, fade.
+            top set to bowl rim (cy+55); clau-food-rise translates UP from there. */}
         {foods.map((f, i) => (
           <div
             key={i}
             style={{
               ...base,
               left: cx - 36 + i * 24,
-              top: cy + 30,
+              top: cy + 55,
               fontSize: 28,
               animation: `clau-food-rise 1.2s ease-out ${0.8 + i * 0.15}s backwards`,
               animationFillMode: "backwards",
@@ -840,7 +843,7 @@ export function ActionAnim({
             {f}
           </div>
         ))}
-        {/* Phase 3: Satisfaction sparkles near creature (1400–1800ms) */}
+        {/* Phase 3: Satisfaction sparkles + final belly-pat body-bow at 1.9s. */}
         {[
           { dx: -35, dy: -50, delay: 1.4, size: 16 },
           { dx: 30, dy: -60, delay: 1.55, size: 14 },
@@ -855,7 +858,7 @@ export function ActionAnim({
               top: cy + s.dy,
               width: s.size,
               height: s.size,
-              animation: `clau-satisfy 0.7s ease-out ${s.delay}s backwards`,
+              animation: `clau-satisfy 0.9s ease-out ${s.delay}s backwards`,
               animationFillMode: "backwards",
             }}
           />
@@ -867,15 +870,18 @@ export function ActionAnim({
   if (action.kind === "play") {
     const ballX = cx + 30;
     const ballY = cy + 50;
+    // Ball loop: 1.4s = 4 bounces × 350ms. Landings inside clau-ball-hop fire
+    // at 30%, 60%, 90% of the loop = 0.42s, 0.84s, 1.26s after loop start
+    // (loop starts at 0.4s). Add t=0 first contact at 0.4s.
     const dustPuffs = [
-      { dx: -12, dy: -4, delay: 0.4, dur: 0.45 },
-      { dx: 10, dy: -6, delay: 0.41, dur: 0.4 },
-      { dx: -10, dy: -3, delay: 0.82, dur: 0.5 },
-      { dx: 14, dy: -5, delay: 0.83, dur: 0.45 },
-      { dx: -8, dy: -4, delay: 1.24, dur: 0.45 },
-      { dx: 11, dy: -3, delay: 1.25, dur: 0.4 },
+      { dx: -12, dy: -4, delay: 0.40, dur: 0.4 },
+      { dx: 10,  dy: -6, delay: 0.41, dur: 0.4 },
+      { dx: -10, dy: -3, delay: 0.82, dur: 0.4 },
+      { dx: 14,  dy: -5, delay: 0.83, dur: 0.4 },
+      { dx: -8,  dy: -4, delay: 1.24, dur: 0.4 },
+      { dx: 11,  dy: -3, delay: 1.25, dur: 0.4 },
       { dx: -11, dy: -5, delay: 1.66, dur: 0.4 },
-      { dx: 9, dy: -4, delay: 1.67, dur: 0.38 },
+      { dx: 9,   dy: -4, delay: 1.67, dur: 0.4 },
     ];
     const confetti = [
       { dx: -30, dy: -50, delay: 1.8, color: "#E8753B", size: 14 },
@@ -1167,10 +1173,15 @@ export function ActionAnim({
   }
 
   if (action.kind === "clean") {
+    const dur = action.duration ?? 2200;
     return (
       <>
+        {/* Suds rise ACROSS the body, not under the feet. Sin-jitter on x so
+            the 10 bubbles don't collapse onto repeating columns. */}
         {Array.from({ length: 10 }).map((_, i) => {
-          const x = cx - 120 + (i * 26) % 240;
+          const jitter = Math.sin(i * 1.7) * 24;
+          const x = cx - 100 + (i * 22) + jitter;
+          const seedY = cy - 20 + ((i * 11) % 60); // -20..+40 across body
           const d = 1.4 + (i % 4) * 0.3;
           return (
             <div
@@ -1178,7 +1189,7 @@ export function ActionAnim({
               style={{
                 ...base,
                 left: x,
-                top: cy + 60,
+                top: seedY,
                 width: 14 + (i % 3) * 6,
                 height: 14 + (i % 3) * 6,
                 borderRadius: "50%",
@@ -1191,6 +1202,29 @@ export function ActionAnim({
             />
           );
         })}
+        {/* Initial dust puff on first brush contact */}
+        {[
+          { dx: -14, dy: -8, delay: 0.05 },
+          { dx: 12,  dy: -6, delay: 0.05 },
+          { dx: -4,  dy: -10, delay: 0.10 },
+        ].map((d, i) => (
+          <div
+            key={`bdust${i}`}
+            style={{
+              ...base,
+              left: cx - 4,
+              top: cy - 20,
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              background: "rgba(220,210,180,.7)",
+              ["--dx" as string]: `${d.dx}px`,
+              ["--dy" as string]: `${d.dy}px`,
+              animation: `clau-dust .5s ease-out ${d.delay}s backwards`,
+              animationFillMode: "backwards",
+            }}
+          />
+        ))}
         <div
           style={{
             ...base,
@@ -1225,6 +1259,39 @@ export function ActionAnim({
         >
           *scrub scrub*
         </div>
+        {/* After-bath shine: radial flash + 3 sparkles, fires at end. */}
+        <div
+          style={{
+            ...base,
+            left: cx - 70,
+            top: cy - 70,
+            width: 140,
+            height: 140,
+            borderRadius: "50%",
+            background: "radial-gradient(circle, rgba(255,255,255,.85) 0%, transparent 65%)",
+            animation: `clau-shine .4s ease-out ${(dur / 1000) - 0.4}s backwards`,
+            animationFillMode: "backwards",
+          }}
+        />
+        {[
+          { dx: -36, dy: -50, delay: (dur / 1000) - 0.35 },
+          { dx: 32,  dy: -55, delay: (dur / 1000) - 0.30 },
+          { dx: -2,  dy: -68, delay: (dur / 1000) - 0.25 },
+        ].map((s, i) => (
+          <Spark
+            key={`sh${i}`}
+            color="#FFF3E6"
+            style={{
+              ...base,
+              left: cx + s.dx,
+              top: cy + s.dy,
+              width: 14,
+              height: 14,
+              animation: `clau-satisfy .5s ease-out ${s.delay}s backwards`,
+              animationFillMode: "backwards",
+            }}
+          />
+        ))}
       </>
     );
   }
@@ -1233,25 +1300,32 @@ export function ActionAnim({
     const letters = ["S", "I", "T", "!"];
     return (
       <>
-        {letters.map((l, i) => (
-          <div
-            key={i}
-            style={{
-              ...base,
-              left: cx - 60 + i * 30,
-              top: cy - 110,
-              fontFamily: "'VT323',monospace",
-              fontSize: 44,
-              color: "#2e3a1f",
-              fontWeight: 700,
-              animation: "clau-letter 1.6s ease-out forwards",
-              animationDelay: `${i * 0.25}s`,
-              opacity: 0,
-            }}
-          >
-            {l}
-          </div>
-        ))}
+        {letters.map((l, i) => {
+          const isFinal = l === "!";
+          return (
+            <div
+              key={i}
+              style={{
+                ...base,
+                left: cx - 60 + i * 30,
+                top: cy - 110,
+                fontFamily: "'VT323',monospace",
+                fontSize: isFinal ? 56 : 44,
+                color: "#2e3a1f",
+                fontWeight: 700,
+                animation: isFinal
+                  ? "clau-letter-snap 1.0s cubic-bezier(.34,1.56,.64,1) forwards"
+                  : "clau-letter 1.6s ease-out forwards",
+                animationDelay: `${i * 0.25}s`,
+                animationFillMode: "backwards",
+                opacity: 0,
+              }}
+            >
+              {l}
+            </div>
+          );
+        })}
+        {/* Dumbbell hops twice on the letter beats then settles. */}
         <div
           style={{
             ...base,
@@ -1259,7 +1333,9 @@ export function ActionAnim({
             top: cy + 30,
             width: 60,
             height: 30,
-            animation: "clau-step .5s ease-in-out infinite",
+            transformOrigin: "50% 100%",
+            animation: "clau-train-prop 1.4s ease-out 0.1s 1 forwards",
+            animationFillMode: "backwards",
           }}
         >
           <svg viewBox="0 0 60 30" width="60" height="30">
@@ -1275,6 +1351,26 @@ export function ActionAnim({
   if (action.kind === "walk") {
     return (
       <>
+        {/* Scenery silhouettes drifting right-to-left so direction reads.
+            Two stacked SVG layers + brightness filter pull contrast up against
+            the LCD green background. top moved to cy+80 to stay in viewport. */}
+        <div
+          style={{
+            ...base,
+            left: 0,
+            top: cy + 80,
+            width: "200%",
+            height: 18,
+            opacity: 0.55,
+            filter: "brightness(0.6)",
+            animation: "clau-scenery 6s linear infinite",
+          }}
+        >
+          <svg viewBox="0 0 800 18" width="100%" height="18" preserveAspectRatio="none">
+            <path d="M0 18 L40 8 L70 14 L120 4 L160 12 L200 6 L240 14 L300 2 L340 10 L380 14 L440 6 L480 12 L520 4 L560 14 L620 8 L680 12 L720 4 L780 14 L800 10 L800 18 Z" fill="#2e3a1f" />
+            <path d="M0 18 L40 8 L70 14 L120 4 L160 12 L200 6 L240 14 L300 2 L340 10 L380 14 L440 6 L480 12 L520 4 L560 14 L620 8 L680 12 L720 4 L780 14 L800 10 L800 18 Z" fill="#2e3a1f" transform="translate(800 0)" />
+          </svg>
+        </div>
         <div
           style={{
             ...base,
@@ -1287,6 +1383,8 @@ export function ActionAnim({
             animation: "clau-leash 1.6s linear infinite",
           }}
         />
+        {/* Footprints stamp left-to-right so the trail grows. Each prints
+            with clau-step (anticipatory lift then planted contact). */}
         {[0, 1, 2, 3].map((i) => (
           <div
             key={i}
@@ -1298,9 +1396,10 @@ export function ActionAnim({
               height: 8,
               borderRadius: "60% 60% 30% 30%",
               background: "#2e3a1f",
-              opacity: 0.6,
-              animation: "clau-step .7s ease-in-out infinite",
-              animationDelay: `${i * 0.1}s`,
+              opacity: 0,
+              animation: "clau-step .6s ease-in-out forwards",
+              animationDelay: `${0.1 + i * 0.15}s`,
+              animationFillMode: "backwards",
             }}
           />
         ))}
@@ -1356,26 +1455,31 @@ export function ActionAnim({
   if (action.kind === "sleep") {
     return (
       <>
+        {/* Blanket tucks UP from below over ~2s with a soft cubic-bezier — no
+            more guillotine drop. */}
         <div
           style={{
             ...base,
             left: cx - 140,
-            top: cy + 30,
+            top: cy - 10,
             width: 280,
-            height: 80,
-            animation: "clau-blanket 1s ease-out forwards",
+            height: 100,
+            animation: "clau-blanket 2.6s cubic-bezier(.4,.1,.2,1) forwards",
           }}
         >
-          <svg viewBox="0 0 280 80" width="280" height="80">
-            <rect x="0" y="0" width="280" height="80" rx="8" fill="#6b4a8a" stroke="#2e1d3e" strokeWidth="2" />
+          <svg viewBox="0 0 280 100" width="280" height="100">
+            <rect x="0" y="0" width="280" height="100" rx="8" fill="#6b4a8a" stroke="#2e1d3e" strokeWidth="2" />
             <path d="M0 14 L280 14" stroke="#8a6ba8" strokeWidth="3" />
             <path d="M0 22 L280 22" stroke="#8a6ba8" strokeWidth="2" />
             {Array.from({ length: 10 }).map((_, i) => (
-              <circle key={i} cx={14 + i * 28} cy="50" r="3" fill="#ffd93b" />
+              <circle key={i} cx={14 + i * 28} cy="60" r="3" fill="#ffd93b" />
             ))}
           </svg>
         </div>
-        {[0, 1, 2, 3].map((i) => (
+        {/* Z's drift further (24/-44px) over a longer 3.2s with hold plateau.
+            5 Z's on a tighter 0.3s stagger so 2-3 are visible simultaneously;
+            smallest bumped to 32 for legibility. */}
+        {[0, 1, 2, 3, 4].map((i) => (
           <div
             key={i}
             style={{
@@ -1383,11 +1487,12 @@ export function ActionAnim({
               left: cx + 50 + i * 18,
               top: cy - 60 - i * 26,
               fontFamily: "'VT323',monospace",
-              fontSize: 28 + i * 6,
+              fontSize: 32 + i * 6,
               color: "#2e3a1f",
               fontWeight: 700,
-              animation: "clau-zzz 2s ease-in-out infinite",
-              animationDelay: `${i * 0.4}s`,
+              animation: "clau-zzz 3.2s ease-in-out infinite",
+              animationDelay: `${i * 0.3}s`,
+              animationFillMode: "backwards",
             }}
           >
             Z
@@ -1398,16 +1503,24 @@ export function ActionAnim({
   }
 
   if (action.kind === "wake") {
+    // Bell sits at cy-130 with center near cy-100. Burst should emanate from
+    // the bell, not 50px below it. Anticipation: alarm small for 200ms, then
+    // burst+RIIIING fire together at peak, then alarm dampens.
+    const bellCx = cx;
+    const bellCy = cy - 100;
     return (
       <>
         <div
           style={{
             ...base,
-            left: cx - 30,
+            left: bellCx - 30,
             top: cy - 130,
             width: 60,
             height: 60,
-            animation: "clau-alarm .12s ease-in-out infinite",
+            transformOrigin: "50% 20%",
+            // Anticipation tick (small) → loud alarm shake → dampen settle.
+            animation:
+              "clau-alarm .35s ease-in-out 0s 1, clau-alarm .12s ease-in-out .35s 7, clau-alarm-dampen 1.2s ease-out 1.2s forwards",
           }}
         >
           <svg viewBox="0 0 60 60" width="60" height="60">
@@ -1419,6 +1532,9 @@ export function ActionAnim({
             <line x1="30" y1="36" x2="38" y2="36" stroke="#2e3a1f" strokeWidth="2" strokeLinecap="round" />
           </svg>
         </div>
+        {/* Burst rays emanate FROM the bell center; fire on the startle peak,
+            then dampen amplitude over the settle. Alternating opacity gives
+            the burst a more chaotic, hand-drawn rhythm. */}
         {[0, 1, 2, 3, 4, 5].map((i) => {
           const a = (i / 6) * Math.PI * 2;
           return (
@@ -1426,18 +1542,35 @@ export function ActionAnim({
               key={i}
               style={{
                 ...base,
-                left: cx + Math.cos(a) * 40,
-                top: cy - 80 + Math.sin(a) * 40,
+                left: bellCx + Math.cos(a) * 28,
+                top: bellCy + Math.sin(a) * 28,
                 width: 12,
                 height: 3,
                 background: "#E8753B",
                 borderRadius: 2,
+                opacity: i % 2 === 0 ? 1 : 0.55,
                 transform: `rotate(${a}rad)`,
-                animation: "clau-burst .9s ease-out infinite",
+                animation: "clau-burst .9s ease-out .3s 2 forwards",
+                animationFillMode: "backwards",
               }}
             />
           );
         })}
+        {/* Yellow bell-center flash — pulses on each .12s alarm beat (7 hits)
+            synced to the alarm shake. Soft 24px radial glow. */}
+        <div
+          style={{
+            ...base,
+            left: bellCx - 12,
+            top: bellCy - 12,
+            width: 24,
+            height: 24,
+            borderRadius: "50%",
+            background: "radial-gradient(circle, #ffd93b 0%, transparent 70%)",
+            animation: "clau-bell-flash .12s ease-out .35s 7 forwards",
+            animationFillMode: "backwards",
+          }}
+        />
         <div
           style={{
             ...base,
@@ -1448,7 +1581,9 @@ export function ActionAnim({
             color: "#c44e12",
             letterSpacing: ".1em",
             fontWeight: 700,
-            animation: "clau-shake .2s ease-in-out infinite",
+            // RIIIING fires together with burst at the peak (delay .3s).
+            animation: "clau-fade-in .15s ease-out .3s backwards, clau-shake .2s ease-in-out .3s 6",
+            animationFillMode: "backwards, forwards",
           }}
         >
           RIIIING!!
@@ -1458,13 +1593,16 @@ export function ActionAnim({
   }
 
   if (action.kind === "chat") {
+    // Bubble springs from creature mouth (transform-origin lower-left).
     return (
       <div
         style={{
           ...base,
-          left: cx + 60,
+          left: cx + 20,
           top: cy - 80,
-          animation: "clau-fade-in .4s ease-out",
+          transformOrigin: "0% 100%",
+          animation: "clau-bubble-pop .22s cubic-bezier(.34,1.56,.64,1) both, clau-fade-out .15s ease-in 1.55s forwards",
+          animationFillMode: "both",
         }}
       >
         <div
@@ -1476,9 +1614,54 @@ export function ActionAnim({
             fontFamily: "'VT323',monospace",
             fontSize: 22,
             color: "#2e3a1f",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+            position: "relative",
           }}
         >
-          ...<span style={{ animation: "clau-caret .8s step-end infinite" }}>|</span>
+          {/* Animated typing dots — each span waves on staggered delay. */}
+          {[0, 1, 2].map((i) => (
+            <span
+              key={i}
+              style={{
+                display: "inline-block",
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                background: "#2e3a1f",
+                animation: "clau-typing-dot 1.2s ease-in-out infinite",
+                animationDelay: `${i * 0.15}s`,
+              }}
+            />
+          ))}
+          <span style={{ animation: "clau-caret .8s step-end infinite", marginLeft: 2 }}>|</span>
+          {/* CSS triangle tail pointing back at the creature's mouth */}
+          <div
+            style={{
+              position: "absolute",
+              left: -8,
+              bottom: 4,
+              width: 0,
+              height: 0,
+              borderRight: "8px solid #fff",
+              borderTop: "6px solid transparent",
+              borderBottom: "6px solid transparent",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              left: -10,
+              bottom: 3,
+              width: 0,
+              height: 0,
+              borderRight: "10px solid #2e3a1f",
+              borderTop: "7px solid transparent",
+              borderBottom: "7px solid transparent",
+              zIndex: -1,
+            }}
+          />
         </div>
       </div>
     );

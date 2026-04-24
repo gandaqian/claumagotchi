@@ -181,33 +181,59 @@ function escapeForPrompt(s: string): string {
   return s.replace(/["`]/g, "'");
 }
 
+// A terminal imperative that grounds the reply in the creature's current
+// body — appended to the USER prompt (not system) so it stays close to the
+// question and doesn't invalidate the SOUL prefix cache. The permission
+// line in the system prompt tells the model "hungry mood is allowed"; this
+// tells it "you ARE hungry, speak like it." Needed because the wake-bias
+// dream injection ("you just dreamt about being fed") can otherwise drown
+// out the stat truth and produce replies like "i'm full" when HUN=0.
+function buildStatGroundingLine(
+  c: { hunger: number; energy: number; happiness: number },
+): string | null {
+  const notes: string[] = [];
+  if (c.hunger < 20) notes.push("you are STARVING (hunger 0–20); your reply should complain, whine, beg, or fixate on food — do NOT say you're full even if you dreamt of being fed");
+  else if (c.hunger < 40) notes.push("you are hungry (hunger 20–40); let a little of that leak into your words");
+  if (c.energy < 10) notes.push("you are BARELY AWAKE (energy 0–10); your reply should yawn, droop, trail off, or slur — do NOT sound peppy");
+  else if (c.energy < 30) notes.push("you are tired (energy 10–30); words should come slower, heavier");
+  if (c.happiness < 20) notes.push("you are MISERABLE (happiness 0–20); the reply can't read as content");
+  if (notes.length === 0) return null;
+  return `(Grounding: ${notes.join(". ")}. Speak from your body this turn, not from a dream.)`;
+}
+
 export function buildInteractionUserPrompt(
   action: ActionType,
   message: string | null,
   visitorName: string,
+  creature?: { hunger: number; energy: number; happiness: number },
 ): string {
   const visitor = escapeForPrompt(visitorName || "an anonymous visitor");
   const safeMsg = escapeForPrompt(message ?? "");
+  let base: string;
   switch (action) {
     case "talk":
-      return `${visitor} says to you: "${safeMsg}"`;
+      base = `${visitor} says to you: "${safeMsg}"`; break;
     case "feed":
-      return `${visitor} offers you food.`;
+      base = `${visitor} offers you food.`; break;
     case "play":
-      return `${visitor} wants to play with you.`;
+      base = `${visitor} wants to play with you.`; break;
     case "poke":
-      return `${visitor} pokes you.`;
+      base = `${visitor} pokes you.`; break;
     case "ignore":
-      return `${visitor} is standing there silently, watching you.`;
+      base = `${visitor} is standing there silently, watching you.`; break;
     case "pet":
-      return `${visitor} pets you gently.`;
+      base = `${visitor} pets you gently.`; break;
     case "clean":
-      return `${visitor} tidies up your space and freshens you up.`;
+      base = `${visitor} tidies up your space and freshens you up.`; break;
     case "walk":
-      return `${visitor} takes you out for a walk — fresh air, new things to look at.`;
+      base = `${visitor} takes you out for a walk — fresh air, new things to look at.`; break;
     case "train":
-      return `${visitor} tries to teach you something — patience, a new word, a small trick.`;
+      base = `${visitor} tries to teach you something — patience, a new word, a small trick.`; break;
+    case "sleep":
+      base = `${visitor} tucks you in — time to rest.`; break;
   }
+  const grounding = creature ? buildStatGroundingLine(creature) : null;
+  return grounding ? `${base}\n\n${grounding}` : base;
 }
 
 export function buildReflectionPrompt(

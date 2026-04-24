@@ -32,14 +32,22 @@ export function reactionBodyAnim(body: ReactionBody): string | undefined {
 // happening to it (chews during /feed, leans into hand during /pet, etc.).
 export function actionBodyAnim(kind: ActionKind): string | undefined {
   switch (kind) {
-    case "feed":  return "clau-body-chew 500ms ease-in-out 600ms infinite";
-    case "play":  return "clau-body-lean-right 700ms ease-in-out infinite";
-    case "pet":   return "clau-body-lean-up 800ms ease-in-out 700ms infinite";
-    case "clean": return "clau-body-shimmy 320ms ease-in-out infinite";
-    case "train": return "clau-body-alert 900ms ease-in-out infinite";
-    case "walk":  return "clau-body-walk 700ms ease-in-out infinite";
-    case "sleep": return undefined;
-    case "wake":  return "clau-body-startle 180ms ease-in-out 3 forwards";
+    // feed: 200ms pre-roll body-bow lean, then chew loop t=800ms..2500ms
+    // (chew runs 4 iterations × 420ms = 1680ms inside that window).
+    case "feed":  return "clau-body-bow 250ms ease-out 0ms 1, clau-body-chew 420ms ease-in-out 800ms 4";
+    // play: shimmy synced to ball bounce period (350ms × 4 = 1400ms loop) so
+    // creature anticipates each landing. Starts after the ball-drop (400ms).
+    case "play":  return "clau-body-shimmy 350ms ease-in-out 400ms infinite";
+    // pet: nuzzle into hand twice during the slow-pat phase (matches .85s × 2).
+    case "pet":   return "clau-body-nuzzle 850ms ease-in-out 700ms 2, clau-pat-contact 450ms ease-in-out 1300ms 1";
+    case "clean": return "clau-body-shimmy 350ms ease-in-out infinite";
+    // train: listen tilt on each letter beat; nod on the final "!" snap.
+    case "train": return "clau-body-listen 250ms ease-in-out 0ms 4, clau-body-bow 400ms ease-out 750ms 1";
+    case "walk":  return "clau-body-walk 600ms ease-in-out infinite";
+    // sleep: one-shot settle into a slumped sleep posture.
+    case "sleep": return "clau-sleep-settle 1.5s ease-out forwards";
+    // wake: startle hard up front, then a yawn-stretch settle (clau-body-bow rises).
+    case "wake":  return "clau-body-startle 180ms ease-in-out 3, clau-body-bow 600ms ease-out 540ms 1";
     case "chat":  return "clau-body-listen 1.2s ease-in-out infinite";
   }
 }
@@ -520,10 +528,13 @@ export function PixelSprite({
 
   const def = FORMS[form];
   const baseGrid = def.pixel(face, frame);
-  // Apply expression patch on top of the base form grid. Sleep overrides any
-  // expression so closed eyes always win when the creature is asleep.
+  // Apply expression patch on top of the base form grid. An actively-pinned
+  // expressionFace (e.g. triggerFace("wide") on /wake) wins over the mood face
+  // even when mood is still "sleeping" — otherwise the wake-up "eyes pop open"
+  // beat is invisible during the brief window before mood updates. Blink is
+  // still respected via blinkActive, so eye protection during blinks holds.
   const blinkActive = frame === 1 && face !== "sleeping";
-  const grid = (expressionFace && face !== "sleeping")
+  const grid = expressionFace
     ? applyFacePatch(baseGrid, form, expressionFace, blinkActive)
     : baseGrid;
   const earRows = def.earRows;
@@ -578,6 +589,18 @@ export function PixelSprite({
     animation: effectiveOuter,
     imageRendering: "pixelated",
   };
+  // Sleep-only lateral sway: a third sibling layer that wraps the body+ear
+  // siblings so they drift together ~1px horizontally on a slow loop. Only
+  // active when mood === "sleeping"; otherwise the layer is absent and other
+  // moods render unchanged.
+  const isSleeping = moodKey === "sleeping";
+  const swayStyle: CSSProperties | undefined = isSleeping
+    ? {
+        position: "absolute",
+        inset: 0,
+        animation: "clau-sleep-sway 4.5s ease-in-out infinite",
+      }
+    : undefined;
   // Posture wrapper: static transform, no animation. Lives above the looping
   // outer so the mood anim composites cleanly on top of the posture pose.
   const postureStyle: CSSProperties = {
@@ -628,10 +651,12 @@ export function PixelSprite({
   return (
     <div style={postureStyle}>
     <div style={containerStyle}>
+    <div style={swayStyle ?? { position: "absolute", inset: 0 }}>
       {/* Body layer: rows [earRows..12). Runs breathe (or hop-squash).
-          Ears are nested INSIDE this wrapper so they inherit the body's
-          breath/squash scale — prevents the seam/gap where ears used to
-          sit still while the body bounced during hop/shiver/groove. */}
+          Ear layer is now a SIBLING (rendered below) so the ear-twitch
+          composites additively rather than being clobbered by the body
+          translate. Ears still anchor to the body silhouette via shared
+          posture/outer wrappers. */}
       <div
         style={{
           position: "absolute",
@@ -729,27 +754,27 @@ export function PixelSprite({
             />
           </>
         )}
-
-        {/* Ear/antenna layer: rows [0..earRows). Skipped entirely for axolotl
-            (earRows=0) so we don't twitch its head. Ear-twitch composites
-            ON TOP of the body's breath/squash transform. Cadence varies by
-            mood (feral = 1.2s, sleeping = basically off). */}
-        {hasEars && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              animation: `clau-ear-twitch ${earTwitchMs}ms ease-in-out infinite`,
-              // Pivot at the antenna root (~row 2 of 12 = 17%), not the belly.
-              // The previous "50% 80%" pivoted at row 9.6, causing top-mounted
-              // antennae to arc ~24px laterally instead of gently swaying.
-              transformOrigin: "50% 17%",
-            }}
-          >
-            {renderPixelRows(grid, scale, 0, earRows)}
-          </div>
-        )}
       </div>
+
+      {/* Ear/antenna layer: SIBLING of body wrapper so ear-twitch composites
+          additively with the body's breath/squash (when nested inside, the
+          parent's transform overrode the twitch and starved its motion).
+          Skipped entirely for axolotl (earRows=0). Cadence varies by mood
+          (feral = 1.2s, sleeping = basically off). */}
+      {hasEars && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            animation: `clau-ear-twitch ${earTwitchMs}ms ease-in-out infinite`,
+            // Pivot at the antenna root (~row 2 of 12 = 17%), not the belly.
+            transformOrigin: "50% 17%",
+          }}
+        >
+          {renderPixelRows(grid, scale, 0, earRows)}
+        </div>
+      )}
+    </div>
     </div>
     </div>
   );

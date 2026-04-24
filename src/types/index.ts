@@ -18,7 +18,8 @@ export type ActionType =
   | "pet"
   | "clean"
   | "walk"
-  | "train";
+  | "train"
+  | "sleep";
 
 export type MoodShift =
   | "none"

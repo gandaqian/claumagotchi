@@ -25,10 +25,20 @@ html, body {
 
 /* Base pet animations */
 /* Non-uniform breath: body deforms (squish-up) instead of uniform zoom.
-   transform-origin bottom so belly anchors while top rises. */
+   transform-origin bottom so belly anchors while top rises. Inhale-exhale
+   rhythm — 0/8% hold at rest, 50% peak, then long exhale back. */
 @keyframes clau-breathe {
-  0%,100% { transform: scaleY(1) scaleX(1) translateY(0); }
-  50%     { transform: scaleY(1.07) scaleX(1.04) translateY(-3px); }
+  0%   { transform: scaleY(1)    scaleX(1)    translateY(0); }
+  15%  { transform: scaleY(1.10) scaleX(1.05) translateY(-4px); }   /* inhale peak */
+  45%  { transform: scaleY(1.10) scaleX(1.05) translateY(-4px); }   /* hold */
+  100% { transform: scaleY(1)    scaleX(1)    translateY(0); }      /* slow exhale */
+}
+/* Sleep-only lateral sway — slow ~1px drift on a sibling layer above the body
+   wrapper. Composes with breath, ear-twitch, and posture so the creature
+   gently rocks while curled up. */
+@keyframes clau-sleep-sway {
+  0%,100% { transform: translateX(0); }
+  50%     { transform: translateX(1.2px); }
 }
 /* Hop: outer translateY. Two clean bounces — second is clearly smaller but
    actually returns to ground first, so the squash fires on a real landing. */
@@ -65,7 +75,12 @@ html, body {
   65%     { transform: translateY(0)     scaleY(.93)  scaleX(1.06); }
   75%,100%{ transform: translateY(0)     scaleY(1)    scaleX(1); }
 }
-@keyframes clau-zzz { 0%{opacity:0; transform:translate(0,0) scale(.7)} 30%{opacity:1} 100%{opacity:0; transform:translate(12px,-20px) scale(1)} }
+@keyframes clau-zzz {
+  0%   { opacity: 0;  transform: translate(0,0) scale(.7); }
+  20%  { opacity: .9; transform: translate(6px,-12px) scale(.85); }
+  70%  { opacity: .9; transform: translate(18px,-32px) scale(1); }
+  100% { opacity: 0;  transform: translate(24px,-44px) scale(1.05); }
+}
 @keyframes clau-caret { 0%,49%{opacity:1} 50%,100%{opacity:0} }
 @keyframes clau-scan { 0%{transform:translateY(-100%)} 100%{transform:translateY(100%)} }
 @keyframes clau-live { 0%,100%{opacity:.45} 50%{opacity:1} }
@@ -86,6 +101,24 @@ html, body {
   80%         { transform: translate(0,0) rotate(0); }
   90%         { transform: translate(5px,-1px) rotate(1.5deg); }
   96%         { transform: translate(2px,-2px) rotate(0.8deg); }
+}
+/* Bored: occasional yawn — jaw drop hold then release. */
+@keyframes clau-bored-yawn {
+  0%,70%,100% { transform: scaleY(1); }
+  78%,86%     { transform: scaleY(.96); }
+  82%         { transform: scaleY(1.04); }
+}
+/* Thoughtful: slow head tilt back-and-forth. */
+@keyframes clau-thoughtful-tilt {
+  0%,100% { transform: rotate(-2deg); }
+  50%     { transform: rotate(2deg); }
+}
+/* Curious: quick darts ±3px every 7s — sudden interest spikes. */
+@keyframes clau-curious-peek {
+  0%,90%,100% { transform: translateX(0); }
+  92%         { transform: translateX(3px); }
+  94%         { transform: translateX(-3px); }
+  96%         { transform: translateX(2px); }
 }
 
 /* Expressive mood cues */
@@ -164,10 +197,13 @@ html, body {
   35%  { transform: scale(1.18); box-shadow: 0 0 14px 2px currentColor; }
   100% { transform: scale(1);    box-shadow: 0 0 0 0 currentColor; }
 }
-/* Dissoc: no hue-rotate/blur (breaks pixel art) — use opacity + drift + saturate */
+/* Dissoc: 4-keypoint wandering drift, opacity floor .65, saturate fade.
+   The wandering makes "checked out" read as physical, not just visual. */
 @keyframes clau-dissoc  {
-  0%,100% { transform: translate(0,0); opacity: 1; filter: saturate(.75); }
-  50%     { transform: translate(2px,1px); opacity: .72; filter: saturate(.55); }
+  0%,100% { transform: translate(0,0);    opacity: 1;   filter: saturate(.75); }
+  25%     { transform: translate(2px,-1px); opacity: .82; filter: saturate(.65); }
+  50%     { transform: translate(-1px,2px); opacity: .65; filter: saturate(.5); }
+  75%     { transform: translate(-2px,-1px); opacity: .78; filter: saturate(.6); }
 }
 /* Smug: asymmetric hold — smirk held for 60% then snap */
 @keyframes clau-smug {
@@ -210,9 +246,23 @@ html, body {
 /* Command action animations */
 @keyframes clau-bowl-in   { 0%{transform:translateY(-120%); opacity:0} 40%{opacity:1} 70%{transform:translateY(0)} 82%{transform:translateY(-5px)} 100%{transform:translateY(0); opacity:1} }
 @keyframes clau-bowl-out  { 0%{opacity:1; transform:translateY(0)} 100%{opacity:0; transform:translateY(8px) scale(.92)} }
-@keyframes clau-food-rise { 0%{opacity:0; transform:translateY(0) scale(.5)} 25%{opacity:1; transform:translateY(-20px) scale(1)} 100%{opacity:0; transform:translateY(-80px) scale(.7)} }
+/* Food rises FROM the bowl rim TOWARD the mouth, holds at mouth, then fades.
+   0% in bowl, 25% pops up to mouth-zone, 60% holds at mouth, 100% fades. */
+@keyframes clau-food-rise {
+  0%   { opacity: 0; transform: translateY(0)    scale(.6); }
+  10%  { opacity: 1; transform: translateY(-8px) scale(1); }
+  25%  { opacity: 1; transform: translateY(-30px) scale(1.05); }
+  60%  { opacity: 1; transform: translateY(-55px) scale(1); }
+  100% { opacity: 0; transform: translateY(-58px) scale(.4); }
+}
 @keyframes clau-nom-in    { 0%{opacity:0; transform:scale(.7)} 100%{opacity:1; transform:scale(1)} }
-@keyframes clau-satisfy   { 0%{opacity:0; transform:scale(.2) rotate(0)} 40%{opacity:1; transform:scale(1.2) rotate(60deg)} 100%{opacity:0; transform:scale(.5) rotate(180deg)} }
+/* Bigger satisfy with overshoot at 65% so the sparkle pops before settling. */
+@keyframes clau-satisfy   {
+  0%   { opacity: 0; transform: scale(.2)  rotate(0); }
+  40%  { opacity: 1; transform: scale(1.2) rotate(60deg); }
+  65%  { opacity: 1; transform: scale(1.35) rotate(120deg); }
+  100% { opacity: 0; transform: scale(.5)  rotate(200deg); }
+}
 @keyframes clau-chomp     { 0%,100%{transform:scale(1)} 30%{transform:scale(1.08) translateX(-4px)} 60%{transform:scale(.95) translateX(4px)} }
 @keyframes clau-ball-drop  { 0%{transform:translateY(-160px); opacity:0} 30%{opacity:1} 70%{transform:translateY(0)} 85%{transform:translateY(-12px)} 100%{transform:translateY(0)} }
 @keyframes clau-ball-hop   { 0%{transform:translateY(0)} 15%{transform:translateY(-50px)} 30%{transform:translateY(0)} 45%{transform:translateY(-32px)} 60%{transform:translateY(0)} 75%{transform:translateY(-14px)} 90%{transform:translateY(0)} 100%{transform:translateY(0)} }
@@ -225,6 +275,11 @@ html, body {
 @keyframes clau-pat-approach { 0%{transform:translateY(-120%) rotate(-8deg); opacity:0} 40%{opacity:1} 100%{transform:translateY(-30%) rotate(-4deg); opacity:1} }
 @keyframes clau-pat-slow  { 0%{transform:translateY(-30%) rotate(-6deg)} 50%{transform:translateY(0%) rotate(4deg)} 100%{transform:translateY(-30%) rotate(-6deg)} }
 @keyframes clau-pat-fast  { 0%{transform:translateY(-22%) rotate(-5deg)} 50%{transform:translateY(2%) rotate(6deg)} 100%{transform:translateY(-22%) rotate(-5deg)} }
+/* Pat-contact: brief squash on creature body when hand reaches bottom of pat. */
+@keyframes clau-pat-contact {
+  0%,100% { transform: translateY(0) scaleY(1); }
+  50%     { transform: translateY(2px) scaleY(.92); }
+}
 @keyframes clau-pat-lift  { 0%{transform:translateY(-22%) rotate(-5deg); opacity:1} 100%{transform:translateY(-120%) rotate(-10deg); opacity:0} }
 @keyframes clau-blush-in  { 0%{opacity:0; transform:scale(.6)} 100%{opacity:.55; transform:scale(1)} }
 @keyframes clau-purr      { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-1px,.5px)} 50%{transform:translate(1px,-.5px)} 75%{transform:translate(-.5px,.5px)} }
@@ -233,13 +288,87 @@ html, body {
 @keyframes clau-bubble    { 0%{opacity:0; transform:translateY(0) scale(.5)} 25%{opacity:1} 100%{opacity:0; transform:translateY(-60px) scale(1.3)} }
 @keyframes clau-dust      { 0%{transform:translate(0,0) rotate(0); opacity:1} 100%{transform:translate(var(--dx,20px),var(--dy,-10px)) rotate(360deg); opacity:0} }
 @keyframes clau-leash     { 0%{transform:translateX(-120%)} 100%{transform:translateX(120%)} }
-@keyframes clau-step      { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-4px)} }
-@keyframes clau-alarm     { 0%,100%{transform:rotate(-12deg)} 50%{transform:rotate(12deg)} }
+/* Step: footprint stamp — anticipatory lift then planted contact. */
+@keyframes clau-step      {
+  0%   { transform: translateY(-3px) scaleY(.9); opacity: .3; }
+  40%  { transform: translateY(0)    scaleY(1);  opacity: .85; }
+  100% { transform: translateY(0)    scaleY(1);  opacity: .85; }
+}
+/* Alarm: rotation + squash, not pure rotation — gives bell physical weight. */
+@keyframes clau-alarm     {
+  0%,100% { transform: rotate(-12deg) scale(1, 1); }
+  25%     { transform: rotate(12deg)  scale(1.15, .9); }
+  50%     { transform: rotate(-12deg) scale(.9, 1.15); }
+  75%     { transform: rotate(12deg)  scale(1.1, .92); }
+}
+/* Alarm dampen: amplitude fades after initial startle. */
+@keyframes clau-alarm-dampen {
+  0%   { transform: rotate(-12deg) scale(1.15, .88); }
+  60%  { transform: rotate(8deg)   scale(1.05, .96); }
+  100% { transform: rotate(-2deg)  scale(1, 1); }
+}
 @keyframes clau-burst     { 0%{transform:scale(0); opacity:1} 100%{transform:scale(3); opacity:0} }
-@keyframes clau-blanket   { 0%{transform:translateY(-100%); opacity:0} 40%{opacity:1} 100%{transform:translateY(0); opacity:1} }
-@keyframes clau-letter    { 0%{opacity:0; transform:translateY(10px)} 30%{opacity:1; transform:translateY(0)} 80%{opacity:1} 100%{opacity:0; transform:translateY(-10px)} }
+/* Blanket tucks UP from below (rises to cover) instead of guillotine drop. */
+@keyframes clau-blanket   {
+  0%   { transform: translateY(80%); opacity: 0; }
+  30%  { opacity: 1; }
+  70%  { transform: translateY(0);   opacity: 1; }
+  100% { transform: translateY(0);   opacity: 1; }
+}
+/* Sleep settle: one-shot body slump as the creature lies down. */
+@keyframes clau-sleep-settle {
+  0%   { transform: translateY(0)   scaleY(1); }
+  100% { transform: translateY(3px) scaleY(.92); }
+}
+/* Letter — fade in, hold, fade out (no upward drift, calmer). */
+@keyframes clau-letter    {
+  0%   { opacity: 0; transform: translateY(2px); }
+  25%  { opacity: 1; transform: translateY(0); }
+  80%  { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-2px); }
+}
+/* Letter snap — for the final "!" letter: punchy scale pop. */
+@keyframes clau-letter-snap {
+  0%   { opacity: 0; transform: scale(.6); }
+  35%  { opacity: 1; transform: scale(1.3); }
+  60%  { opacity: 1; transform: scale(1); }
+  100% { opacity: 1; transform: scale(1); }
+}
+/* Train prop: dumbbell hops twice on letter beats then settles. */
+@keyframes clau-train-prop {
+  0%   { transform: translateY(0)    rotate(0); }
+  20%  { transform: translateY(-10px) rotate(-6deg); }
+  35%  { transform: translateY(0)    rotate(0); }
+  50%  { transform: translateY(-8px) rotate(6deg); }
+  65%  { transform: translateY(0)    rotate(0); }
+  100% { transform: translateY(0)    rotate(0); }
+}
+/* After-bath shine: bright radial flash. */
+@keyframes clau-shine {
+  0%   { opacity: 0; transform: scale(.3); }
+  40%  { opacity: 1; transform: scale(1.2); }
+  100% { opacity: 0; transform: scale(1.6); }
+}
+/* Walk scenery: silhouettes drift right-to-left for direction cue. */
+@keyframes clau-scenery {
+  0%   { transform: translateX(0); }
+  100% { transform: translateX(-100%); }
+}
+/* Bubble pop entrance for chat speech bubble — spring overshoot at 60%. */
+@keyframes clau-bubble-pop {
+  0%   { opacity: 0; transform: scale(.3); }
+  60%  { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 1; transform: scale(1); }
+}
 @keyframes clau-fade-in   { from{opacity:0} to{opacity:1} }
+@keyframes clau-fade-out  { from{opacity:1; transform:scale(1)} to{opacity:0; transform:scale(.92)} }
 @keyframes clau-shake     { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-3px)} 75%{transform:translateX(3px)} }
+/* Bell flash — soft yellow glow pulse synced to each alarm beat. */
+@keyframes clau-bell-flash {
+  0%   { opacity: 0;   transform: scale(.6); }
+  40%  { opacity: .9;  transform: scale(1); }
+  100% { opacity: 0;   transform: scale(1.2); }
+}
 
 /* Vitals HUD — frontier segment flicker + critical-row orange wash. */
 @keyframes clau-vitals-tip   { 0%,100%{opacity:1} 50%{opacity:.35} }

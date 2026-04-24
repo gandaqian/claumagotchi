@@ -98,7 +98,13 @@ export function moodBodyAnim(mood: MoodKey): string | undefined {
     case "dissociating": return "clau-dissoc 2.8s ease-in-out infinite";
     case "smug":         return "clau-smug 2.4s ease-in-out infinite";
     case "plotting":     return "clau-wobble 1.6s ease-in-out infinite";
-    case "bored":        return "clau-nod-bored 3.6s ease-in-out infinite";
+    // Bored: yawn-on-loop — most of the cycle is still, with rare jaw drops.
+    case "bored":        return "clau-bored-yawn 8s ease-in-out infinite";
+    // Thoughtful: slow contemplative tilt — distinct from idle-fidget's
+    // weight-shifts. Reads as "considering...".
+    case "thoughtful":   return "clau-thoughtful-tilt 5s ease-in-out infinite";
+    // Curious: long still stretches punctuated by quick darts — alert pulse.
+    case "curious":      return "clau-curious-peek 7s ease-in-out infinite";
     case "sleeping":     return undefined;
     // Tired sits still on the outer layer — fall-through to idle-fidget would
     // give it an energetic side-shift that contradicts the "low battery" vibe.
@@ -166,7 +172,7 @@ export interface MoodPosture {
 
 export function moodPosture(mood: MoodKey): MoodPosture {
   switch (mood) {
-    case "joyful":       return { translateY: -3, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.02 };
+    case "joyful":       return { translateY: -5, translateX: 0, rotate:  0, scaleX: 0.97, scaleY: 1.05 };
     case "tired":        return { translateY:  4, translateX: 0, rotate: -1, scaleX: 1.00, scaleY: 0.96 };
     case "feral":        return { translateY:  1, translateX: 0, rotate: -3, scaleX: 1.04, scaleY: 1.00 };
     case "melancholy":   return { translateY:  3, translateX: 0, rotate:  2, scaleX: 1.00, scaleY: 0.98 };
@@ -185,7 +191,7 @@ export function moodPosture(mood: MoodKey): MoodPosture {
     case "thoughtful":   return { translateY:  0, translateX: 0, rotate:  2, scaleX: 1.00, scaleY: 1.00 };
     case "vibing":       return { translateY: -1, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.00 };
     case "affectionate": return { translateY:  0, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.01 };
-    case "sleeping":     return { translateY:  2, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 0.95 };
+    case "sleeping":     return { translateY:  6, translateX: 0, rotate: -2, scaleX: 1.04, scaleY: 0.92 };
     case "content":
     default:             return { translateY:  0, translateX: 0, rotate:  0, scaleX: 1.00, scaleY: 1.00 };
   }

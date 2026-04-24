@@ -416,18 +416,36 @@ function LCDOverlays({
   const center = { x: size.w / 2, y: size.h / 2 };
 
   return (
-    <div
-      ref={ref}
-      style={{
-        position: "absolute",
-        inset: 0,
-        pointerEvents: "none",
-        overflow: "hidden",
-      }}
-    >
-      <EmotionOverlay mood={mood} center={center} burst={burst} />
-      <ActionAnim action={action} center={center} onDone={onActionDone} />
-    </div>
+    <>
+      {/* Particle/emotion layer — clipped to LCD bezel so bursts stay inside. */}
+      <div
+        ref={ref}
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          overflow: "hidden",
+        }}
+      >
+        <EmotionOverlay mood={mood} center={center} burst={burst} />
+      </div>
+      {/* Action layer — overflow:visible so sleep blanket / Z's / wake burst
+          rays can extend past the LCD bezel without being clipped. Shares the
+          same measurement as the EmotionOverlay above (both children of the
+          same LCD parent), so `center` math is identical. zIndex above the
+          sprite layer so the chat bubble + action art stack on top. */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          overflow: "visible",
+          zIndex: 5,
+        }}
+      >
+        <ActionAnim action={action} center={center} onDone={onActionDone} />
+      </div>
+    </>
   );
 }
 

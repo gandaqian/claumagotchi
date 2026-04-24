@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dreamInternal } from "@/lib/dream";
-import type { DreamTriggerReason } from "@/types";
+import { getCreature, updateCreature } from "@/lib/db";
+import { publish } from "@/lib/broadcast";
+import type { AmbientMood, DreamTriggerReason } from "@/types";
 
 export const dynamic = "force-dynamic";
 
@@ -22,11 +24,44 @@ export async function POST(req: NextRequest) {
     // body is optional — fall back to "manual"
   }
 
+  // Restore energy to 100 regardless of whether the dream cycle runs.
+  // Even if dreamInternal short-circuits on cooldown, the act of sleeping
+  // still rests the creature. This is the user-controlled recovery lever
+  // that complements the slow passive regen in settleStats().
+  const pre = getCreature();
+  const rested = updateCreature({
+    energy: 100,
+    happiness: Math.min(100, pre.happiness + 3),
+    mood: "sleeping" as AmbientMood as unknown as typeof pre.mood,
+    last_interaction_at: new Date().toISOString(),
+  });
+  // Let every viewer see the mood change + stat bump even if nothing else
+  // happens this tick (dream may be on cooldown).
+  publish({
+    type: "ambient",
+    beat: {
+      id: `sleep-${Date.now()}`,
+      created_at: new Date().toISOString(),
+      line: "(curls up. the world goes soft.)",
+      mood: "sleeping" as AmbientMood,
+      mood_hold_ms: 8000,
+      face: "soft",
+      body: null,
+      particles: "zzz",
+      sound: "sigh",
+    },
+  });
+
   try {
     const result = await dreamInternal(reason);
     if (!result) {
       return NextResponse.json(
-        { ok: false, skipped: true, note: "cooldown or nothing to consolidate" },
+        {
+          ok: false,
+          skipped: true,
+          note: "cooldown or nothing to consolidate",
+          creature: rested,
+        },
         { status: 200 },
       );
     }
@@ -34,6 +69,7 @@ export async function POST(req: NextRequest) {
       ok: true,
       consolidation: result.consolidation,
       rem: result.rem,
+      creature: rested,
     });
   } catch (err) {
     console.error("[sleep] failed:", err);

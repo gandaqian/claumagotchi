@@ -268,6 +268,22 @@ async function generateBeat(): Promise<void> {
     console.log("[heartbeat] dropping beat — interact became in-flight mid-generation");
     return;
   }
+  // Mirror the POST_INTERACTION_QUIET_MS window at publish time too. The
+  // top-of-tick check catches ticks that START inside the window; this
+  // catches ticks whose own LLM call completes AFTER a visitor's reply
+  // landed (inFlight back to 0 by then, so the inFlight gate lets us
+  // through — but the reply is still fresh and a beat now would stomp it).
+  const freshForQuiet = getCreature();
+  if (freshForQuiet.last_interaction_at) {
+    const msSinceReply =
+      Date.now() - new Date(freshForQuiet.last_interaction_at).getTime();
+    if (msSinceReply < POST_INTERACTION_QUIET_MS) {
+      console.log(
+        `[heartbeat] dropping beat — reply landed ${msSinceReply}ms ago, within quiet window`,
+      );
+      return;
+    }
+  }
 
   const id = randomUUID();
   const created_at = new Date().toISOString();
