@@ -1,17 +1,19 @@
 "use client";
 
-// Globlet voice pipeline — sentence-pipelined playback.
+// Globlet voice pipeline — Web Speech primary, sentence-pipelined playback.
 //
-// Three synth paths (highest priority first):
-//   1. Direct browser → Kokoro (NEXT_PUBLIC_KOKORO_DIRECT_URL)
-//   2. /api/tts proxy through Next.js
-//   3. Web Speech API fallback
+// Priority (highest first):
+//   1. Web Speech API — OS-native, zero latency, male creature voice
+//   2. Direct browser → Kokoro (NEXT_PUBLIC_KOKORO_DIRECT_URL)
+//   3. /api/tts proxy through Next.js
 //
 // Public API:
-//   speak(text)       — cancel current queue, start speaking text
-//   appendSpeak(text) — queue text after current playback
-//   cancelSpeech()    — stop everything
-//   warmKokoro()      — fire-and-forget ping on mount
+//   speak(text)        — cancel current queue, start speaking text
+//   appendSpeak(text)  — queue text after current playback
+//   cancelSpeech()     — stop everything
+//   warmVoices()       — pre-resolve voice on mount (handles Chrome async)
+//   unlockSpeech()     — silent utterance to satisfy Chrome autoplay policy
+//   warmKokoro()       — fire-and-forget ping (secondary path)
 
 import { isMuted } from "./sound";
 
@@ -35,26 +37,6 @@ function sanitize(text: string): string {
     .trim();
 }
 
-function splitSentences(text: string): string[] {
-  const parts: string[] = [];
-  let cur = "";
-  for (let i = 0; i < text.length; i++) {
-    cur += text[i];
-    const ch = text[i];
-    if (ch === "." || ch === "!" || ch === "?") {
-      const next = text[i + 1];
-      if (!next || next === " " || next === "\n") {
-        const trimmed = cur.trim();
-        if (trimmed.length >= 4) parts.push(trimmed);
-        cur = "";
-      }
-    }
-  }
-  const tail = cur.trim();
-  if (tail.length >= 4) parts.push(tail);
-  return parts;
-}
-
 function cancelCurrent() {
   if (_currentAudio) {
     try {
@@ -69,27 +51,58 @@ function cancelCurrent() {
   }
 }
 
-// ---- Web Speech fallback ------------------------------------------------
-const FALLBACK_RATE = 0.95;
-const FALLBACK_PITCH = 1.25;
-const FALLBACK_PREFERRED = [
-  "Samantha", "Karen", "Moira", "Tessa", "Allison", "Ava",
-  "Google UK English Female", "Microsoft Aria Online (Natural)",
-];
-let _cachedVoice: SpeechSynthesisVoice | null | undefined = undefined;
+// ---- Male voice selection for Globlet -----------------------------------
 
-function pickFallbackVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | null {
+// Quality-tiered voice selection. Higher tier = better quality.
+// Enhanced voices have "(Enhanced)" or "(Premium)" in their name.
+// Newer Apple voices (Reed, Eddy, Rocko) are Ventura+ and sound more natural.
+const VOICE_TIERS: { pattern: RegExp; params: { rate: number; pitch: number } }[] = [
+  // Tier 1: Enhanced/Premium downloads (best quality available in Web Speech)
+  { pattern: /\b(Enhanced|Premium)\b/i, params: { rate: 0.88, pitch: 0.92 } },
+  // Tier 2: Microsoft Natural voices (Windows 11+, neural-quality)
+  { pattern: /Microsoft .+ Online \(Natural\)/i, params: { rate: 0.88, pitch: 0.92 } },
+  // Tier 3: Daniel — user-tested, best compact male voice on macOS
+  { pattern: /^Daniel\b/, params: { rate: 0.88, pitch: 0.92 } },
+  // Tier 4: Other classic male voices
+  { pattern: /^(Tom|Ralph|Alex|Rishi)\b/, params: { rate: 0.88, pitch: 0.92 } },
+  // Tier 5: Newer Apple character voices (Ventura+)
+  { pattern: /^(Reed|Eddy|Rocko)\b/, params: { rate: 0.88, pitch: 0.92 } },
+  // Tier 6: Google voices
+  { pattern: /Google .+ Male/i, params: { rate: 0.88, pitch: 0.92 } },
+  // Tier 7: Microsoft classic
+  { pattern: /^Microsoft (David|Mark)\b/, params: { rate: 0.88, pitch: 0.92 } },
+];
+
+const DEFAULT_PARAMS = { rate: 0.88, pitch: 0.92 };
+const VOICE_VOLUME = 0.9;
+
+let _cachedVoice: SpeechSynthesisVoice | null | undefined = undefined;
+let _cachedParams = DEFAULT_PARAMS;
+
+function resolveVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | null {
   if (_cachedVoice !== undefined) return _cachedVoice;
   const voices = synth.getVoices();
   if (!voices.length) return null;
-  const byName = voices.find((v) => FALLBACK_PREFERRED.includes(v.name));
-  const enFemale = voices.find(
-    (v) => v.lang.startsWith("en") && /female|samantha|karen|ava/i.test(v.name),
-  );
-  const enAny = voices.find((v) => v.lang.startsWith("en"));
-  _cachedVoice = byName ?? enFemale ?? enAny ?? voices[0] ?? null;
+
+  const enVoices = voices.filter((v) => v.lang.startsWith("en"));
+
+  // Walk tiers from best to worst — pick first match
+  for (const tier of VOICE_TIERS) {
+    const match = enVoices.find((v) => tier.pattern.test(v.name));
+    if (match) {
+      _cachedVoice = match;
+      _cachedParams = tier.params;
+      return match;
+    }
+  }
+
+  // Ultimate fallback: any English voice, then any voice
+  _cachedVoice = enVoices[0] ?? voices[0] ?? null;
+  _cachedParams = DEFAULT_PARAMS;
   return _cachedVoice;
 }
+
+// ---- Web Speech ---------------------------------------------------------
 
 function speakWebSpeech(text: string): Promise<void> {
   return new Promise((resolve) => {
@@ -97,18 +110,18 @@ function speakWebSpeech(text: string): Promise<void> {
     const synth = window.speechSynthesis;
     if (!synth) { resolve(); return; }
     const utt = new SpeechSynthesisUtterance(text);
-    utt.rate = FALLBACK_RATE;
-    utt.pitch = FALLBACK_PITCH;
-    utt.volume = 0.9;
-    const voice = pickFallbackVoice(synth);
+    const voice = resolveVoice(synth);
     if (voice) utt.voice = voice;
+    utt.rate = _cachedParams.rate;
+    utt.pitch = _cachedParams.pitch;
+    utt.volume = VOICE_VOLUME;
     utt.onend = () => resolve();
     utt.onerror = () => resolve();
     synth.speak(utt);
   });
 }
 
-// ---- Kokoro synthesis ---------------------------------------------------
+// ---- Kokoro synthesis (secondary path) ----------------------------------
 
 async function fetchKokoroDirect(text: string): Promise<Blob | null> {
   if (!KOKORO_DIRECT_URL) return null;
@@ -167,12 +180,20 @@ function playBlob(blob: Blob): Promise<void> {
   });
 }
 
+// ---- Synth path: Web Speech first, Kokoro fallback ----------------------
+
 async function synthesizeAndPlay(text: string): Promise<void> {
+  // Web Speech first — zero latency, client-side
+  if (typeof window !== "undefined" && window.speechSynthesis) {
+    await speakWebSpeech(text);
+    return;
+  }
+
+  // Fallback: Kokoro server (only if Web Speech unavailable)
   if (_kokoroAvailable !== false) {
     const blob = await fetchKokoroDirect(text) ?? await fetchKokoroProxy(text);
     if (blob) { await playBlob(blob); return; }
   }
-  await speakWebSpeech(text);
 }
 
 async function processQueue(gen: number) {
@@ -193,7 +214,7 @@ export function speak(text: string) {
   if (!clean) return;
   cancelCurrent();
   _queueGen++;
-  _queue = splitSentences(clean);
+  _queue = [clean];
   void processQueue(_queueGen);
 }
 
@@ -201,7 +222,7 @@ export function appendSpeak(text: string) {
   if (isMuted() || typeof window === "undefined") return;
   const clean = sanitize(text);
   if (!clean) return;
-  _queue.push(...splitSentences(clean));
+  _queue.push(clean);
   if (!_processing) void processQueue(_queueGen);
 }
 
@@ -231,4 +252,31 @@ export function warmKokoro() {
     }),
   }).then(() => { _kokoroAvailable = true; })
     .catch(() => {});
+}
+
+export function warmVoices() {
+  if (typeof window === "undefined") return;
+  const synth = window.speechSynthesis;
+  if (!synth) return;
+
+  const immediate = resolveVoice(synth);
+  if (immediate) return;
+
+  const handler = () => {
+    resolveVoice(synth);
+    synth.removeEventListener("voiceschanged", handler);
+  };
+  synth.addEventListener("voiceschanged", handler);
+}
+
+let _speechUnlocked = false;
+
+export function unlockSpeech() {
+  if (_speechUnlocked || typeof window === "undefined") return;
+  const synth = window.speechSynthesis;
+  if (!synth) return;
+  const utt = new SpeechSynthesisUtterance("");
+  utt.volume = 0;
+  synth.speak(utt);
+  _speechUnlocked = true;
 }

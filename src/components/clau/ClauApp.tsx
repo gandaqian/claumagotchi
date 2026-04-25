@@ -35,7 +35,7 @@ import {
 import { EvolutionCeremony } from "./EvolutionCeremony";
 import { MemoryPill } from "./MemoryPill";
 import { playSound, setMuted, isMuted, loadMutedPref } from "../../lib/sound";
-import { speak as speakText, appendSpeak as appendSpeakText, cancelSpeech, warmKokoro } from "../../lib/voice";
+import { speak as speakText, appendSpeak, cancelSpeech, warmKokoro, warmVoices, unlockSpeech } from "../../lib/voice";
 import type {
   AmbientBeat,
   Creature,
@@ -1907,7 +1907,7 @@ function Inner() {
 
   // Mute toggle — persisted to localStorage
   const [muted, setMutedState] = useState(false);
-  useEffect(() => { setMutedState(loadMutedPref()); warmKokoro(); }, []);
+  useEffect(() => { setMutedState(loadMutedPref()); warmVoices(); warmKokoro(); }, []);
   const toggleMute = useCallback(() => {
     setMutedState((v) => {
       const next = !v;
@@ -2286,7 +2286,8 @@ function Inner() {
       const ghostId = push({ kind: "clau", t: "" });
       let accumulated = "";
       let sawFirstToken = false;
-      let speculativeTtsFired = "";  // stores matched text, empty = not fired
+      let spokenUpTo = 0;
+      let isFirstSentence = true;
       type DoneFrame = {
         response: string;
         interaction_id?: string;
@@ -2345,11 +2346,21 @@ function Inner() {
                   sawFirstToken = true;
                   triggerLipSync(900);
                 }
-                if (!speculativeTtsFired && accumulated.length >= 25) {
-                  const m = accumulated.match(/^.{25,}?[.!?](?:\s|$)/);
-                  if (m) {
-                    speculativeTtsFired = m[0];
-                    speakText(m[0]);
+                const unspoken = accumulated.slice(spokenUpTo);
+                const sentenceEnd = unspoken.search(/[.!?](\s|$)/);
+                if (sentenceEnd !== -1) {
+                  const boundary = sentenceEnd + 1;
+                  const sentence = unspoken.slice(0, boundary).trim();
+                  if (sentence.length >= 4) {
+                    if (isFirstSentence) {
+                      unlockSpeech();
+                      speakText(sentence);
+                      isFirstSentence = false;
+                    } else {
+                      appendSpeak(sentence);
+                    }
+                    triggerLipSync(Math.min(1400, 400 + sentence.length * 25));
+                    spokenUpTo += boundary;
                   }
                 }
               }
@@ -2369,11 +2380,15 @@ function Inner() {
         if (doneFrame) {
           if (doneFrame.response) {
             patchMsgText(ghostId, doneFrame.response);
-            if (speculativeTtsFired) {
-              const rest = doneFrame.response.slice(speculativeTtsFired.length).trim();
-              if (rest) appendSpeakText(rest);
-            } else {
-              speakText(doneFrame.response);
+            const tail = doneFrame.response.slice(spokenUpTo).trim();
+            if (tail.length >= 4) {
+              if (isFirstSentence) {
+                unlockSpeech();
+                speakText(tail);
+              } else {
+                appendSpeak(tail);
+              }
+              triggerLipSync(Math.min(1400, 400 + tail.length * 25));
             }
           }
           if (doneFrame.noticing) {
