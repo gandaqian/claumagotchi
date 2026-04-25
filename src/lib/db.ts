@@ -560,18 +560,25 @@ export function getVisitorContext(name: string): {
   const minutes_since_last = stats.last_at
     ? Math.max(0, Math.round((Date.now() - new Date(stats.last_at).getTime()) / 60_000))
     : null;
-  const lastResp = getDb()
+  const lastExchange = getDb()
     .prepare(
-      `SELECT creature_response
+      `SELECT message, creature_response
        FROM interactions
        WHERE visitor_name = ?
          AND creature_response IS NOT NULL
          AND action_type NOT IN ('dream', 'ambient')
        ORDER BY created_at DESC LIMIT 1`,
     )
-    .get(name) as { creature_response: string | null } | undefined;
-  const last_topic_summary = lastResp?.creature_response
-    ? lastResp.creature_response.slice(0, 120).replace(/\s+/g, " ").trim()
+    .get(name) as { message: string | null; creature_response: string | null } | undefined;
+  const last_topic_summary = lastExchange
+    ? [
+        lastExchange.message
+          ? `They said: "${lastExchange.message.slice(0, 80).replace(/\s+/g, " ").trim()}"`
+          : null,
+        lastExchange.creature_response
+          ? `You replied: "${lastExchange.creature_response.slice(0, 100).replace(/\s+/g, " ").trim()}"`
+          : null,
+      ].filter(Boolean).join(". ") || null
     : null;
   return {
     is_returning: true,
@@ -580,6 +587,36 @@ export function getVisitorContext(name: string): {
     minutes_since_last,
     last_topic_summary,
   };
+}
+
+// L2.5 Working Memory — last N visitor↔creature exchanges for the
+// conversational buffer. Returns oldest-first so the model reads them
+// as a timeline. Only talk actions carry meaningful conversational
+// signal; feed/play/poke are one-shot actions without dialogue.
+const WORKING_MEMORY_WINDOW_MS = 90 * 60_000; // 90 minutes
+
+export function getRecentExchanges(
+  visitorName: string,
+  limit = 4,
+): { message: string; response: string }[] {
+  if (!visitorName || visitorName === "anonymous") return [];
+  const cutoff = new Date(Date.now() - WORKING_MEMORY_WINDOW_MS).toISOString();
+  const rows = getDb()
+    .prepare(
+      `SELECT message, creature_response
+       FROM interactions
+       WHERE visitor_name = ?
+         AND action_type = 'talk'
+         AND message IS NOT NULL
+         AND creature_response IS NOT NULL
+         AND created_at > ?
+       ORDER BY created_at DESC
+       LIMIT ?`,
+    )
+    .all(visitorName, cutoff, limit) as { message: string; creature_response: string }[];
+  return rows
+    .reverse()
+    .map((r) => ({ message: r.message, response: r.creature_response }));
 }
 
 // ── Soul diffs ────────────────────────────────────────────────────────

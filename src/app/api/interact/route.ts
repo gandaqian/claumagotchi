@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import {
   countInteractionsToday,
   getCreature,
+  getRecentExchanges,
   getRecentStatShift,
   getVisitorContext,
   insertInteraction,
   updateCreature,
 } from "@/lib/db";
 import {
+  buildConversationalBuffer,
   buildInteractionSystemPrompt,
   buildInteractionUserPrompt,
   buildMemoriesBlock,
@@ -656,10 +658,17 @@ export async function POST(req: NextRequest) {
           // to a concrete recent cause instead of a vague vibe.
           const recentShift = getRecentStatShift();
           const system = buildInteractionSystemPrompt(snapshot, recentShift);
+          // L2.5 Working Memory — last 4 exchanges so the creature can
+          // follow a conversation thread. ~5ms SQL, in user prompt so it
+          // never invalidates the SOUL prefix cache.
+          const recentExchanges = getRecentExchanges(visitor_name, 4);
+          const convBuffer = buildConversationalBuffer(recentExchanges, visitor_name);
           // Uncached system slot — combines theory-of-mind (visitor sense)
-          // with semantic memory recall. Kept out of the cached SOUL prefix
-          // because both vary per-visitor / per-turn.
-          const visitorBlock = buildVisitorContextBlock(visitor_name, visitorCtx);
+          // with semantic memory recall. When the conversational buffer is
+          // present, suppress last_topic_summary to avoid duplicating the
+          // most recent exchange across both prompt slots.
+          const hasConvBuffer = convBuffer.length > 0;
+          const visitorBlock = buildVisitorContextBlock(visitor_name, visitorCtx, hasConvBuffer);
           const memoriesBlock = buildMemoriesBlock(memoryTexts);
           const systemVariable =
             [visitorBlock, memoriesBlock].filter(Boolean).join("\n\n") || undefined;
@@ -668,6 +677,7 @@ export async function POST(req: NextRequest) {
             message ?? null,
             visitor_name,
             snapshot,
+            convBuffer,
           );
           if (minutesSinceLastDream() < 10) {
             const [latestRem] = getRecentDreams(1, "rem");

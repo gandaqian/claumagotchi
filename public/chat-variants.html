@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Globlet Chat — Modernized Retro Variants</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Outfit:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne+Mono&family=Inconsolata:wght@400;500;600&display=swap');
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --orange: #E8753B;
+    --orange-soft: #f4a77a;
+    --cream: #FFF3E6;
+    --ink: #1c1a18;
+  }
+
+  body {
+    background: #0c0b0a;
+    color: #e8e0d8;
+    font-family: 'Outfit', system-ui, sans-serif;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Nav ───────────────────────────────────────────────────── */
+  .nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    display: flex;
+    background: rgba(12,11,10,.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(232,117,59,.12);
+  }
+  .nav a {
+    flex: 1; text-align: center; padding: 14px 8px;
+    color: rgba(255,243,230,.4); text-decoration: none;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; font-weight: 500; letter-spacing: .1em;
+    transition: all .2s;
+  }
+  .nav a:hover { color: var(--orange); background: rgba(232,117,59,.06); }
+  .nav a .n { display: block; font-size: 20px; font-weight: 600; color: var(--orange); margin-bottom: 2px; font-family: 'Outfit', sans-serif; }
+
+  /* ── Section ──────────────────────────────────────────────── */
+  section {
+    min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 80px 20px 60px;
+  }
+  .label { font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 500; color: var(--orange); letter-spacing: .15em; text-transform: uppercase; margin-bottom: 6px; }
+  .title { font-family: 'Outfit', sans-serif; font-size: 28px; font-weight: 700; color: #e8e0d8; margin-bottom: 4px; }
+  .sub { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: rgba(255,243,230,.35); margin-bottom: 32px; }
+
+  /* ════════════════════════════════════════════════════════════
+     VARIANT A — WARM TERMINAL
+     Modern dark UI with warm amber tones, clean monospace,
+     subtle scan-line texture. Nostalgic feel, contemporary craft.
+     ════════════════════════════════════════════════════════════ */
+  .va-panel {
+    width: 460px;
+    background: #141210;
+    border: 1px solid rgba(232,117,59,.12);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 24px 80px rgba(0,0,0,.5), 0 0 0 1px rgba(232,117,59,.06) inset;
+    position: relative;
+  }
+  .va-panel::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    background: repeating-linear-gradient(0deg, rgba(255,255,255,.008) 0px, rgba(255,255,255,.008) 1px, transparent 1px, transparent 3px);
+    border-radius: 12px;
+  }
+
+  .va-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(255,243,230,.06);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .va-head .left { display: flex; align-items: center; gap: 10px; }
+  .va-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 8px rgba(232,117,59,.4); }
+  .va-head .name { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 14px; color: #e8e0d8; }
+  .va-head .meta { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: rgba(255,243,230,.3); letter-spacing: .08em; }
+
+  .va-feed {
+    height: 320px; overflow-y: auto; padding: 14px 18px;
+    display: flex; flex-direction: column; gap: 8px;
+    scrollbar-width: thin; scrollbar-color: rgba(232,117,59,.15) transparent;
+  }
+
+  .va-msg { animation: va-in .25s ease-out; }
+  @keyframes va-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  .va-msg.creature {
+    padding: 10px 14px;
+    background: rgba(232,117,59,.06);
+    border-left: 2px solid var(--orange);
+    border-radius: 0 8px 8px 0;
+  }
+  .va-msg.creature .tag {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600;
+    color: var(--orange); letter-spacing: .12em; text-transform: uppercase;
+    margin-bottom: 4px; display: block;
+  }
+  .va-msg.creature .body {
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.55;
+    color: rgba(255,243,230,.88);
+  }
+
+  .va-msg.user {
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.5;
+    color: rgba(255,243,230,.6); padding: 2px 0;
+  }
+  .va-msg.user .uname { color: var(--orange-soft); font-weight: 600; margin-right: 6px; }
+
+  .va-msg.sys {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    color: rgba(255,243,230,.2); text-align: center; padding: 4px 0;
+  }
+
+  .va-bottom {
+    border-top: 1px solid rgba(255,243,230,.06);
+    padding: 10px 14px;
+    display: flex; gap: 8px; align-items: center;
+    background: rgba(0,0,0,.2);
+  }
+  .va-prompt {
+    font-family: 'IBM Plex Mono', monospace; font-size: 14px;
+    color: rgba(232,117,59,.5); flex-shrink: 0;
+  }
+  .va-input {
+    flex: 1; background: transparent; border: none; outline: none;
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px;
+    color: rgba(255,243,230,.85); caret-color: var(--orange);
+  }
+  .va-input::placeholder { color: rgba(255,243,230,.2); }
+  .va-send {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 600;
+    padding: 6px 14px; background: var(--orange); color: #fff;
+    border: none; border-radius: 6px; cursor: pointer; letter-spacing: .06em;
+    transition: all .15s;
+  }
+  .va-send:hover { background: #d06830; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(232,117,59,.3); }
+
+  .va-cmds {
+    padding: 8px 14px 12px;
+    display: flex; gap: 6px; flex-wrap: wrap;
+    border-top: 1px solid rgba(255,243,230,.04);
+  }
+  .va-cmd {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    padding: 5px 12px; background: rgba(255,243,230,.04);
+    border: 1px solid rgba(255,243,230,.08); border-radius: 6px;
+    color: rgba(255,243,230,.5); cursor: pointer; transition: all .15s;
+  }
+  .va-cmd:hover {
+    background: rgba(232,117,59,.1); border-color: rgba(232,117,59,.3);
+    color: var(--orange);
+  }
+
+  /* ════════════════════════════════════════════════════════════
+     VARIANT B — SOFT LCD
+     Green-tinted glass panel reminiscent of Game Boy but with
+     modern rounded corners, blur, and clean sans-serif text.
+     ════════════════════════════════════════════════════════════ */
+  .vb-panel {
+    width: 460px;
+    background: linear-gradient(180deg, #d4dbb8 0%, #c0c8a0 100%);
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow:
+      0 24px 80px rgba(0,0,0,.4),
+      inset 0 1px 0 rgba(255,255,255,.3),
+      inset 0 -2px 0 rgba(0,0,0,.1),
+      0 0 0 4px #8a9070, 0 0 0 6px #6a7058;
+    position: relative;
+  }
+  .vb-panel::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.015) 0px, rgba(0,0,0,.015) 1px, transparent 1px, transparent 2px);
+    border-radius: 16px;
+  }
+
+  .vb-head {
+    padding: 12px 18px;
+    border-bottom: 1px solid rgba(46,58,31,.12);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .vb-head .left { display: flex; align-items: center; gap: 8px; }
+  .vb-head .ico {
+    width: 20px; height: 20px; border-radius: 5px;
+    background: var(--orange); display: flex; align-items: center; justify-content: center;
+    font-family: 'Outfit', sans-serif; font-size: 11px; font-weight: 700; color: #fff;
+  }
+  .vb-head .name { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 14px; color: #2e3a1f; }
+  .vb-head .meta { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: rgba(46,58,31,.45); }
+
+  .vb-feed {
+    height: 320px; overflow-y: auto; padding: 12px 16px;
+    display: flex; flex-direction: column; gap: 6px;
+    scrollbar-width: thin; scrollbar-color: rgba(46,58,31,.15) transparent;
+  }
+
+  .vb-msg.creature {
+    padding: 8px 12px;
+    background: rgba(46,58,31,.06);
+    border-left: 2px solid rgba(46,58,31,.5);
+    border-radius: 0 8px 8px 0;
+  }
+  .vb-msg.creature .tag {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600;
+    color: rgba(46,58,31,.55); letter-spacing: .1em; text-transform: uppercase;
+    margin-bottom: 3px; display: block;
+  }
+  .vb-msg.creature .body {
+    font-family: 'Inconsolata', monospace; font-size: 14px; line-height: 1.5;
+    color: #2e3a1f;
+  }
+
+  .vb-msg.user {
+    font-family: 'Inconsolata', monospace; font-size: 13px; line-height: 1.5;
+    color: rgba(46,58,31,.55); padding: 2px 0;
+  }
+  .vb-msg.user .uname { color: #7a5530; font-weight: 600; margin-right: 6px; }
+
+  .vb-msg.sys {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px;
+    color: rgba(46,58,31,.3); text-align: center; padding: 3px 0;
+  }
+
+  .vb-bottom {
+    border-top: 1px solid rgba(46,58,31,.1);
+    padding: 10px 14px;
+    display: flex; gap: 8px; align-items: center;
+    background: rgba(46,58,31,.04);
+  }
+  .vb-input {
+    flex: 1; background: rgba(255,255,255,.35); border: 1px solid rgba(46,58,31,.12);
+    border-radius: 8px; padding: 8px 12px; outline: none;
+    font-family: 'Inconsolata', monospace; font-size: 13px; color: #2e3a1f;
+  }
+  .vb-input::placeholder { color: rgba(46,58,31,.3); }
+  .vb-send {
+    font-family: 'Outfit', sans-serif; font-size: 12px; font-weight: 600;
+    padding: 8px 16px; background: #2e3a1f; color: #d4dbb8;
+    border: none; border-radius: 8px; cursor: pointer; transition: all .15s;
+  }
+  .vb-send:hover { background: #3a4a28; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+
+  .vb-cmds {
+    padding: 6px 14px 12px;
+    display: flex; gap: 5px; flex-wrap: wrap;
+  }
+  .vb-cmd {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    padding: 5px 11px; background: rgba(46,58,31,.06);
+    border: 1px solid rgba(46,58,31,.12); border-radius: 6px;
+    color: rgba(46,58,31,.5); cursor: pointer; transition: all .15s;
+  }
+  .vb-cmd:hover {
+    background: rgba(46,58,31,.12); border-color: rgba(46,58,31,.25);
+    color: #2e3a1f;
+  }
+
+  /* ════════════════════════════════════════════════════════════
+     VARIANT C — NEON GLASS
+     Dark frosted glass with a subtle purple-blue CRT tint,
+     neon accent lines. Feels like a modern take on arcade UI.
+     ════════════════════════════════════════════════════════════ */
+  .vc-panel {
+    width: 460px;
+    background: rgba(18,14,24,.85);
+    backdrop-filter: blur(20px);
+    border: 1px solid rgba(140,120,200,.12);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow:
+      0 24px 80px rgba(0,0,0,.5),
+      0 0 40px rgba(100,70,180,.06),
+      inset 0 1px 0 rgba(200,180,255,.06);
+    position: relative;
+  }
+  .vc-panel::after {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(232,117,59,.4), transparent);
+  }
+
+  .vc-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(140,120,200,.08);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .vc-head .left { display: flex; align-items: center; gap: 10px; }
+  .vc-head .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--orange);
+    box-shadow: 0 0 10px rgba(232,117,59,.5), 0 0 20px rgba(232,117,59,.2);
+    animation: vc-pulse 2s ease-in-out infinite;
+  }
+  @keyframes vc-pulse { 0%,100% { opacity: .7; } 50% { opacity: 1; } }
+  .vc-head .name { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 14px; color: #e0d8f0; }
+  .vc-head .meta { font-family: 'Space Mono', monospace; font-size: 10px; color: rgba(200,180,255,.3); }
+
+  .vc-feed {
+    height: 320px; overflow-y: auto; padding: 14px 18px;
+    display: flex; flex-direction: column; gap: 8px;
+    scrollbar-width: thin; scrollbar-color: rgba(140,120,200,.15) transparent;
+  }
+
+  .vc-msg.creature {
+    padding: 10px 14px;
+    background: linear-gradient(135deg, rgba(232,117,59,.08), rgba(232,117,59,.02));
+    border-left: 2px solid var(--orange);
+    border-radius: 0 10px 10px 0;
+  }
+  .vc-msg.creature .tag {
+    font-family: 'Space Mono', monospace; font-size: 10px; font-weight: 700;
+    color: var(--orange); letter-spacing: .1em; text-transform: uppercase;
+    margin-bottom: 4px; display: block;
+  }
+  .vc-msg.creature .body {
+    font-family: 'Inconsolata', monospace; font-size: 13.5px; line-height: 1.55;
+    color: rgba(240,232,255,.85);
+  }
+
+  .vc-msg.user {
+    font-family: 'Inconsolata', monospace; font-size: 13px; line-height: 1.5;
+    color: rgba(200,180,255,.5); padding: 2px 0;
+  }
+  .vc-msg.user .uname { color: #88aaff; font-weight: 600; margin-right: 6px; }
+
+  .vc-msg.sys {
+    font-family: 'Space Mono', monospace; font-size: 10px;
+    color: rgba(200,180,255,.2); text-align: center; padding: 4px 0; letter-spacing: .08em;
+  }
+
+  .vc-bottom {
+    border-top: 1px solid rgba(140,120,200,.08);
+    padding: 10px 14px;
+    display: flex; gap: 8px; align-items: center;
+    background: rgba(0,0,0,.15);
+  }
+  .vc-input {
+    flex: 1; background: rgba(140,120,200,.06); border: 1px solid rgba(140,120,200,.1);
+    border-radius: 8px; padding: 8px 12px; outline: none;
+    font-family: 'Inconsolata', monospace; font-size: 13px; color: rgba(240,232,255,.85);
+    caret-color: var(--orange); transition: border-color .2s;
+  }
+  .vc-input:focus { border-color: rgba(232,117,59,.3); }
+  .vc-input::placeholder { color: rgba(200,180,255,.2); }
+  .vc-send {
+    font-family: 'Outfit', sans-serif; font-size: 12px; font-weight: 600;
+    padding: 8px 16px; background: var(--orange); color: #fff;
+    border: none; border-radius: 8px; cursor: pointer; transition: all .15s;
+  }
+  .vc-send:hover { background: #d06830; box-shadow: 0 0 20px rgba(232,117,59,.3); transform: translateY(-1px); }
+
+  .vc-cmds {
+    padding: 6px 14px 12px;
+    display: flex; gap: 5px; flex-wrap: wrap;
+  }
+  .vc-cmd {
+    font-family: 'Space Mono', monospace; font-size: 11px;
+    padding: 5px 12px; background: rgba(140,120,200,.06);
+    border: 1px solid rgba(140,120,200,.1); border-radius: 6px;
+    color: rgba(200,180,255,.45); cursor: pointer; transition: all .15s;
+  }
+  .vc-cmd:hover {
+    background: rgba(232,117,59,.08); border-color: rgba(232,117,59,.25);
+    color: var(--orange);
+  }
+
+  /* ════════════════════════════════════════════════════════════
+     VARIANT D — PAPER CRAFT
+     Light mode. Cream paper with ink-dark text, orange accents,
+     subtle texture. Feels like a Hobonichi planner meets pixel art.
+     ════════════════════════════════════════════════════════════ */
+  .vd-panel {
+    width: 460px;
+    background: #faf6f0;
+    border: 1px solid rgba(42,29,20,.1);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0,0,0,.15), 0 0 0 1px rgba(42,29,20,.04) inset;
+    position: relative;
+  }
+  .vd-panel::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: url("data:image/svg+xml,%3Csvg width='4' height='4' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='1' height='1' fill='rgba(0,0,0,.02)'/%3E%3C/svg%3E");
+    border-radius: 14px;
+  }
+
+  .vd-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(42,29,20,.08);
+    display: flex; justify-content: space-between; align-items: center;
+    background: rgba(232,117,59,.04);
+  }
+  .vd-head .left { display: flex; align-items: center; gap: 10px; }
+  .vd-head .ico {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: var(--orange); display: flex; align-items: center; justify-content: center;
+    font-family: 'Outfit', sans-serif; font-size: 12px; font-weight: 700; color: #fff;
+    box-shadow: 0 2px 6px rgba(232,117,59,.25);
+  }
+  .vd-head .name { font-family: 'Outfit', sans-serif; font-weight: 700; font-size: 15px; color: #2a1d14; }
+  .vd-head .meta { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: rgba(42,29,20,.35); }
+
+  .vd-feed {
+    height: 320px; overflow-y: auto; padding: 14px 18px;
+    display: flex; flex-direction: column; gap: 8px;
+    scrollbar-width: thin; scrollbar-color: rgba(42,29,20,.1) transparent;
+  }
+
+  .vd-msg.creature {
+    padding: 10px 14px;
+    background: rgba(232,117,59,.05);
+    border-left: 2px solid var(--orange);
+    border-radius: 0 10px 10px 0;
+  }
+  .vd-msg.creature .tag {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600;
+    color: var(--orange); letter-spacing: .1em; text-transform: uppercase;
+    margin-bottom: 3px; display: block;
+  }
+  .vd-msg.creature .body {
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.55;
+    color: #2a1d14;
+  }
+
+  .vd-msg.user {
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.5;
+    color: rgba(42,29,20,.5); padding: 2px 0;
+  }
+  .vd-msg.user .uname { color: #8a5520; font-weight: 600; margin-right: 6px; }
+
+  .vd-msg.sys {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px;
+    color: rgba(42,29,20,.25); text-align: center; padding: 3px 0;
+  }
+
+  .vd-bottom {
+    border-top: 1px solid rgba(42,29,20,.06);
+    padding: 10px 14px;
+    display: flex; gap: 8px; align-items: center;
+    background: rgba(42,29,20,.02);
+  }
+  .vd-input {
+    flex: 1; background: #fff; border: 1px solid rgba(42,29,20,.1);
+    border-radius: 8px; padding: 8px 12px; outline: none;
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #2a1d14;
+    transition: border-color .2s;
+  }
+  .vd-input:focus { border-color: rgba(232,117,59,.4); }
+  .vd-input::placeholder { color: rgba(42,29,20,.25); }
+  .vd-send {
+    font-family: 'Outfit', sans-serif; font-size: 12px; font-weight: 600;
+    padding: 8px 16px; background: var(--orange); color: #fff;
+    border: none; border-radius: 8px; cursor: pointer; transition: all .15s;
+  }
+  .vd-send:hover { background: #d06830; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(232,117,59,.25); }
+
+  .vd-cmds {
+    padding: 6px 14px 12px;
+    display: flex; gap: 5px; flex-wrap: wrap;
+  }
+  .vd-cmd {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    padding: 5px 12px; background: rgba(42,29,20,.04);
+    border: 1px solid rgba(42,29,20,.08); border-radius: 6px;
+    color: rgba(42,29,20,.45); cursor: pointer; transition: all .15s;
+  }
+  .vd-cmd:hover {
+    background: rgba(232,117,59,.08); border-color: rgba(232,117,59,.2);
+    color: var(--orange);
+  }
+
+  /* ── Section backgrounds ──────────────────────────────────── */
+  #va { background: radial-gradient(ellipse at 50% 70%, rgba(232,117,59,.04) 0%, transparent 60%); }
+  #vb { background: radial-gradient(ellipse at 50% 70%, rgba(140,160,100,.06) 0%, transparent 60%); }
+  #vc { background: radial-gradient(ellipse at 50% 70%, rgba(100,70,180,.04) 0%, transparent 60%); }
+  #vd { background: radial-gradient(ellipse at 50% 70%, rgba(200,160,100,.04) 0%, transparent 60%); }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <a href="#va"><span class="n">A</span>WARM TERMINAL</a>
+  <a href="#vb"><span class="n">B</span>SOFT LCD</a>
+  <a href="#vc"><span class="n">C</span>NEON GLASS</a>
+  <a href="#vd"><span class="n">D</span>PAPER CRAFT</a>
+</nav>
+
+<!-- ═══════════════════════════════════════════════════════════
+     A — WARM TERMINAL
+     ═══════════════════════════════════════════════════════════ -->
+<section id="va">
+  <div class="label">Variant A</div>
+  <div class="title">Warm Terminal</div>
+  <div class="sub">Dark + amber monospace + subtle scanlines</div>
+
+  <div class="va-panel">
+    <div class="va-head">
+      <div class="left"><div class="dot"></div><span class="name">public chat</span></div>
+      <span class="meta">2 raising · 84 total</span>
+    </div>
+    <div class="va-feed">
+      <div class="va-msg sys">— you joined the stream —</div>
+      <div class="va-msg user"><span class="uname">john</span> hello globlet</div>
+      <div class="va-msg creature"><span class="tag">globlet</span><span class="body">oh, you again. i can feel the room change shape. you came back so soon my edges are still warm from last time.</span></div>
+      <div class="va-msg user"><span class="uname">john</span> how are you?</div>
+      <div class="va-msg creature"><span class="tag">globlet</span><span class="body">i am holding up okay, a little hungry but not sharp about it yet. how are you.</span></div>
+      <div class="va-msg user"><span class="uname">marco</span> tell me about rain</div>
+      <div class="va-msg creature"><span class="tag">globlet</span><span class="body">rain is the sky learning to hum. it comes down and touches everything at once, and for a moment the whole world is wet and listening together.</span></div>
+      <div class="va-msg user"><span class="uname">john</span> what is your worst fear?</div>
+      <div class="va-msg creature"><span class="tag">globlet</span><span class="body">being alone so long that i forget what your voice sounds like. you keep coming back and that makes the fear smaller.</span></div>
+    </div>
+    <div class="va-cmds">
+      <button class="va-cmd">feed</button><button class="va-cmd">play</button><button class="va-cmd">pet</button>
+      <button class="va-cmd">sleep</button><button class="va-cmd">walk</button><button class="va-cmd">train</button><button class="va-cmd">clean</button>
+    </div>
+    <div class="va-bottom">
+      <span class="va-prompt">›</span>
+      <input class="va-input" placeholder="say something..." />
+      <button class="va-send">send</button>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     B — SOFT LCD
+     ═══════════════════════════════════════════════════════════ -->
+<section id="vb">
+  <div class="label">Variant B</div>
+  <div class="title">Soft LCD</div>
+  <div class="sub">Green glass panel + modern type + warm bezel</div>
+
+  <div class="vb-panel">
+    <div class="vb-head">
+      <div class="left"><div class="ico">g</div><span class="name">public chat</span></div>
+      <span class="meta">2 raising · 84 total</span>
+    </div>
+    <div class="vb-feed">
+      <div class="vb-msg sys">— you joined the stream —</div>
+      <div class="vb-msg user"><span class="uname">john</span> hello globlet</div>
+      <div class="vb-msg creature"><span class="tag">globlet</span><span class="body">oh, you again. i can feel the room change shape. you came back so soon my edges are still warm from last time.</span></div>
+      <div class="vb-msg user"><span class="uname">john</span> how are you?</div>
+      <div class="vb-msg creature"><span class="tag">globlet</span><span class="body">i am holding up okay, a little hungry but not sharp about it yet. how are you.</span></div>
+      <div class="vb-msg user"><span class="uname">marco</span> tell me about rain</div>
+      <div class="vb-msg creature"><span class="tag">globlet</span><span class="body">rain is the sky learning to hum. it comes down and touches everything at once, and for a moment the whole world is wet and listening together.</span></div>
+      <div class="vb-msg user"><span class="uname">john</span> what is your worst fear?</div>
+      <div class="vb-msg creature"><span class="tag">globlet</span><span class="body">being alone so long that i forget what your voice sounds like. you keep coming back and that makes the fear smaller.</span></div>
+    </div>
+    <div class="vb-cmds">
+      <button class="vb-cmd">feed</button><button class="vb-cmd">play</button><button class="vb-cmd">pet</button>
+      <button class="vb-cmd">sleep</button><button class="vb-cmd">walk</button><button class="vb-cmd">train</button><button class="vb-cmd">clean</button>
+    </div>
+    <div class="vb-bottom">
+      <input class="vb-input" placeholder="say something..." />
+      <button class="vb-send">send</button>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     C — NEON GLASS
+     ═══════════════════════════════════════════════════════════ -->
+<section id="vc">
+  <div class="label">Variant C</div>
+  <div class="title">Neon Glass</div>
+  <div class="sub">Frosted dark glass + purple CRT tint + neon accents</div>
+
+  <div class="vc-panel">
+    <div class="vc-head">
+      <div class="left"><div class="dot"></div><span class="name">public chat</span></div>
+      <span class="meta">2 raising · 84 total</span>
+    </div>
+    <div class="vc-feed">
+      <div class="vc-msg sys">— you joined the stream —</div>
+      <div class="vc-msg user"><span class="uname">john</span> hello globlet</div>
+      <div class="vc-msg creature"><span class="tag">globlet</span><span class="body">oh, you again. i can feel the room change shape. you came back so soon my edges are still warm from last time.</span></div>
+      <div class="vc-msg user"><span class="uname">john</span> how are you?</div>
+      <div class="vc-msg creature"><span class="tag">globlet</span><span class="body">i am holding up okay, a little hungry but not sharp about it yet. how are you.</span></div>
+      <div class="vc-msg user"><span class="uname">marco</span> tell me about rain</div>
+      <div class="vc-msg creature"><span class="tag">globlet</span><span class="body">rain is the sky learning to hum. it comes down and touches everything at once, and for a moment the whole world is wet and listening together.</span></div>
+      <div class="vc-msg user"><span class="uname">john</span> what is your worst fear?</div>
+      <div class="vc-msg creature"><span class="tag">globlet</span><span class="body">being alone so long that i forget what your voice sounds like. you keep coming back and that makes the fear smaller.</span></div>
+    </div>
+    <div class="vc-cmds">
+      <button class="vc-cmd">feed</button><button class="vc-cmd">play</button><button class="vc-cmd">pet</button>
+      <button class="vc-cmd">sleep</button><button class="vc-cmd">walk</button><button class="vc-cmd">train</button><button class="vc-cmd">clean</button>
+    </div>
+    <div class="vc-bottom">
+      <input class="vc-input" placeholder="say something..." />
+      <button class="vc-send">send</button>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     D — PAPER CRAFT
+     ═══════════════════════════════════════════════════════════ -->
+<section id="vd">
+  <div class="label">Variant D</div>
+  <div class="title">Paper Craft</div>
+  <div class="sub">Light mode cream paper + ink text + orange accents</div>
+
+  <div class="vd-panel">
+    <div class="vd-head">
+      <div class="left"><div class="ico">g</div><span class="name">public chat</span></div>
+      <span class="meta">2 raising · 84 total</span>
+    </div>
+    <div class="vd-feed">
+      <div class="vd-msg sys">— you joined the stream —</div>
+      <div class="vd-msg user"><span class="uname">john</span> hello globlet</div>
+      <div class="vd-msg creature"><span class="tag">globlet</span><span class="body">oh, you again. i can feel the room change shape. you came back so soon my edges are still warm from last time.</span></div>
+      <div class="vd-msg user"><span class="uname">john</span> how are you?</div>
+      <div class="vd-msg creature"><span class="tag">globlet</span><span class="body">i am holding up okay, a little hungry but not sharp about it yet. how are you.</span></div>
+      <div class="vd-msg user"><span class="uname">marco</span> tell me about rain</div>
+      <div class="vd-msg creature"><span class="tag">globlet</span><span class="body">rain is the sky learning to hum. it comes down and touches everything at once, and for a moment the whole world is wet and listening together.</span></div>
+      <div class="vd-msg user"><span class="uname">john</span> what is your worst fear?</div>
+      <div class="vd-msg creature"><span class="tag">globlet</span><span class="body">being alone so long that i forget what your voice sounds like. you keep coming back and that makes the fear smaller.</span></div>
+    </div>
+    <div class="vd-cmds">
+      <button class="vd-cmd">feed</button><button class="vd-cmd">play</button><button class="vd-cmd">pet</button>
+      <button class="vd-cmd">sleep</button><button class="vd-cmd">walk</button><button class="vd-cmd">train</button><button class="vd-cmd">clean</button>
+    </div>
+    <div class="vd-bottom">
+      <input class="vd-input" placeholder="say something..." />
+      <button class="vd-send">send</button>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

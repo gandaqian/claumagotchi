@@ -312,10 +312,10 @@ type ChatMsg =
 function TypingDots() {
   const dot: CSSProperties = {
     display: "inline-block",
-    width: 5,
-    height: 5,
-    borderRadius: "50%",
-    background: "rgba(255,243,230,.55)",
+    width: 4,
+    height: 4,
+    borderRadius: 0,
+    background: CLAU.orange,
     animation: "clau-typing-dot 1s ease-in-out infinite",
   };
   return (
@@ -323,12 +323,16 @@ function TypingDots() {
       style={{
         display: "flex",
         alignItems: "center",
-        gap: 4,
-        padding: "8px 10px",
+        gap: 3,
+        padding: "6px 10px",
         margin: "2px 0",
+        fontFamily: "'VT323',monospace",
+        fontSize: 14,
+        color: "rgba(232,117,59,.5)",
       }}
       aria-label="clau is thinking"
     >
+      <span style={{ marginRight: 4, opacity: 0.5 }}>&gt;</span>
       <span style={{ ...dot, animationDelay: "0s" }} />
       <span style={{ ...dot, animationDelay: ".15s" }} />
       <span style={{ ...dot, animationDelay: ".3s" }} />
@@ -336,18 +340,21 @@ function TypingDots() {
   );
 }
 
+// Shared font stacks — VT323 for retro labels, JetBrains Mono for readable body.
+const FONT_BODY = "'JetBrains Mono','SF Mono',ui-monospace,monospace";
+const FONT_LABEL = "'VT323',monospace";
+
 function ChatRow({ m }: { m: ChatMsg }) {
   if (m.kind === "star") {
     return (
       <div
         style={{
           color: "#ffc884",
-          fontFamily: "'JetBrains Mono',monospace",
-          fontSize: 11.5,
-          padding: "5px 8px",
+          fontFamily: FONT_BODY,
+          fontSize: 11,
+          padding: "3px 8px",
           margin: "2px 0",
           animation: "clau-slidein .22s ease-out",
-          letterSpacing: ".02em",
           fontStyle: "italic",
         }}
       >
@@ -359,29 +366,28 @@ function ChatRow({ m }: { m: ChatMsg }) {
     return (
       <div
         style={{
-          margin: "2px 8px 4px 16px",
-          padding: "4px 10px",
+          margin: "2px 4px 4px 12px",
+          padding: "3px 8px",
           background: "rgba(255,217,59,.04)",
           borderLeft: "2px solid rgba(255,217,59,.25)",
-          borderRadius: "0 6px 6px 0",
+          borderRadius: 0,
           animation: "clau-learned-pop .32s ease-out",
           opacity: 0.6,
         }}
       >
         <span
           style={{
-            fontSize: 9,
-            letterSpacing: ".18em",
+            fontSize: 13,
+            letterSpacing: ".14em",
             textTransform: "uppercase",
             color: "rgba(255,217,59,.7)",
-            fontWeight: 700,
-            fontFamily: "'JetBrains Mono',monospace",
+            fontFamily: FONT_LABEL,
             marginRight: 5,
           }}
         >
-          taught ·
+          TAUGHT:
         </span>
-        <span style={{ fontSize: 11, color: "rgba(255,243,230,.6)", fontStyle: "italic" }}>
+        <span style={{ fontSize: 11, color: "rgba(255,243,230,.65)", fontFamily: FONT_BODY }}>
           {m.t}
         </span>
       </div>
@@ -391,10 +397,10 @@ function ChatRow({ m }: { m: ChatMsg }) {
     return (
       <div
         style={{
-          color: "rgba(255,243,230,.35)",
-          fontFamily: "'JetBrains Mono',monospace",
+          color: "rgba(255,243,230,.4)",
+          fontFamily: FONT_BODY,
           fontSize: 11,
-          padding: "4px 8px",
+          padding: "3px 8px",
           animation: "clau-slidein .22s ease-out",
         }}
       >
@@ -406,21 +412,20 @@ function ChatRow({ m }: { m: ChatMsg }) {
     return (
       <div
         style={{
-          margin: "6px 4px 6px 16px",
-          padding: "8px 12px",
+          margin: "3px 2px 3px 8px",
+          padding: "5px 10px",
           color: "rgba(199,184,255,.78)",
-          fontStyle: "italic",
-          fontSize: 11.5,
+          fontFamily: FONT_BODY,
+          fontSize: 12,
           lineHeight: 1.45,
-          background: "rgba(120,100,180,.08)",
-          borderLeft: "2px solid rgba(160,140,220,.45)",
-          borderRadius: "0 8px 8px 0",
+          background: "rgba(120,100,180,.06)",
+          borderLeft: "2px solid rgba(160,140,220,.35)",
+          borderRadius: 0,
           animation: "clau-slidein .35s ease-out",
         }}
       >
-        <span style={{ marginRight: 6, opacity: 0.8 }}>🌙</span>
-        <span style={{ opacity: 0.6, fontStyle: "normal", fontSize: 10, letterSpacing: ".15em" }}>
-          DREAM ·{" "}
+        <span style={{ opacity: 0.6, fontSize: 13, letterSpacing: ".12em", fontFamily: FONT_LABEL }}>
+          DREAM:{" "}
         </span>
         {m.t}
       </div>
@@ -430,21 +435,20 @@ function ChatRow({ m }: { m: ChatMsg }) {
     return (
       <div
         style={{
-          margin: "4px 4px 4px 16px",
-          padding: "7px 12px",
+          margin: "3px 2px 3px 8px",
+          padding: "5px 10px",
           color: "rgba(255,230,150,.72)",
-          fontStyle: "italic",
-          fontSize: 11.5,
-          lineHeight: 1.4,
-          background: "rgba(200,160,60,.06)",
-          borderLeft: "2px solid rgba(220,180,80,.35)",
-          borderRadius: "0 8px 8px 0",
+          fontFamily: FONT_BODY,
+          fontSize: 12,
+          lineHeight: 1.45,
+          background: "rgba(200,160,60,.04)",
+          borderLeft: "2px solid rgba(220,180,80,.3)",
+          borderRadius: 0,
           animation: "clau-slidein .25s ease-out",
         }}
       >
-        <span style={{ marginRight: 6, opacity: 0.8 }}>✨</span>
-        <span style={{ opacity: 0.55, fontStyle: "normal", fontSize: 10, letterSpacing: ".15em" }}>
-          DAYDREAM ·{" "}
+        <span style={{ opacity: 0.55, fontSize: 13, letterSpacing: ".12em", fontFamily: FONT_LABEL }}>
+          DAYDREAM:{" "}
         </span>
         {m.t}
       </div>
@@ -452,44 +456,34 @@ function ChatRow({ m }: { m: ChatMsg }) {
   }
   if (m.kind === "clau") {
     return (
-      <div
-        style={{
-          padding: "8px 12px",
-          margin: "4px 0",
-          background:
-            "linear-gradient(90deg, rgba(232,117,59,.18), rgba(232,117,59,.04))",
-          borderLeft: `3px solid ${CLAU.orange}`,
-          borderRadius: "0 10px 10px 0",
-          animation: "clau-slidein .22s ease-out",
-        }}
-      >
+      <div className="clau-msg-clau">
         <div
           style={{
-            fontSize: 10,
-            letterSpacing: ".18em",
+            fontSize: 13,
+            letterSpacing: ".14em",
             textTransform: "uppercase",
             color: CLAU.orange,
-            fontWeight: 700,
+            fontFamily: FONT_LABEL,
             marginBottom: 2,
           }}
         >
-          globlet
+          GLOBLET
         </div>
-        <div style={{ fontSize: 13.5, color: CLAU.paper, lineHeight: 1.35 }}>
+        <div style={{ fontSize: 12.5, color: "#FFF3E6", lineHeight: 1.45, fontFamily: FONT_BODY }}>
           {m.t}
         </div>
         {m.noticing && (
           <div
             style={{
               fontSize: 11,
-              color: "rgba(255,243,230,.45)",
+              color: "rgba(255,243,230,.5)",
+              fontFamily: FONT_BODY,
+              marginTop: 3,
               fontStyle: "italic",
-              marginTop: 4,
-              letterSpacing: ".01em",
             }}
             aria-label="globlet's self-observation"
           >
-            → {m.noticing}
+            &gt; {m.noticing}
           </div>
         )}
         {m.memories && m.memories.length > 0 && (
@@ -508,8 +502,9 @@ function ChatRow({ m }: { m: ChatMsg }) {
     <div
       style={{
         padding: "3px 6px",
-        fontSize: 13,
-        lineHeight: 1.4,
+        fontSize: 12.5,
+        lineHeight: 1.45,
+        fontFamily: FONT_BODY,
         animation: "clau-slidein .22s ease-out",
       }}
     >
@@ -518,7 +513,7 @@ function ChatRow({ m }: { m: ChatMsg }) {
       </span>
       <span
         style={{
-          color: m.t.startsWith("/") ? CLAU.orange : "rgba(255,243,230,.85)",
+          color: m.t.startsWith("/") ? CLAU.orange : "rgba(255,243,230,.88)",
         }}
       >
         {m.t}
@@ -1040,78 +1035,88 @@ const styles: Record<string, CSSProperties> = {
   },
   bottomBar: {
     display: "flex",
-    gap: 10,
+    gap: 8,
     alignItems: "center",
     justifyContent: "center",
     flexWrap: "wrap",
-    marginTop: 16,
+    marginTop: 14,
     fontSize: 11,
-    color: "rgba(255,243,230,.55)",
+    color: "rgba(255,243,230,.5)",
+    fontFamily: "'JetBrains Mono','SF Mono',ui-monospace,monospace",
   },
   tagPill: {
     padding: "5px 10px",
-    borderRadius: 999,
+    borderRadius: 2,
     background: "rgba(255,243,230,.06)",
     border: "1px solid rgba(255,243,230,.1)",
-    color: "rgba(255,243,230,.75)",
+    color: "rgba(255,243,230,.7)",
     cursor: "pointer",
     fontSize: 11,
-    fontFamily: "'JetBrains Mono',monospace",
+    fontFamily: "'JetBrains Mono','SF Mono',ui-monospace,monospace",
+    letterSpacing: ".04em",
     transition: "all .12s",
+    textTransform: "uppercase" as const,
   },
   right: {
-    background: "#111",
-    borderLeft: "1px solid rgba(255,243,230,.08)",
     minHeight: 0,
+    position: "relative",
   },
   chatHeader: {
-    padding: "16px 20px",
-    borderBottom: "1px solid rgba(255,243,230,.08)",
+    padding: "10px 14px",
+    borderBottom: "1px solid rgba(255,243,230,.12)",
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    fontSize: 11,
-    letterSpacing: ".16em",
+    fontSize: 15,
+    letterSpacing: ".14em",
     textTransform: "uppercase",
-    color: "rgba(255,243,230,.5)",
+    color: "rgba(255,243,230,.6)",
+    fontFamily: "'VT323',monospace",
+    background: "rgba(46,58,31,.08)",
   },
   chatFeed: {
     flex: 1,
     overflowY: "auto",
-    padding: "12px 18px",
+    padding: "10px 14px",
     display: "flex",
     flexDirection: "column",
-    gap: 2,
+    gap: 4,
     minHeight: 0,
+    position: "relative",
+    zIndex: 1,
   },
   chatInputRow: {
-    padding: 12,
-    borderTop: "1px solid rgba(255,243,230,.08)",
+    padding: "8px 10px",
+    borderTop: "1px solid rgba(255,243,230,.12)",
     display: "flex",
-    gap: 8,
-    background: "#0c0a08",
+    gap: 6,
+    background: "rgba(14,18,8,.9)",
+    alignItems: "center",
   },
   chatInput: {
     flex: 1,
-    background: "rgba(255,243,230,.05)",
-    border: "1px solid rgba(255,243,230,.1)",
-    borderRadius: 10,
-    padding: "10px 12px",
-    color: CLAU.paper,
-    fontSize: 13,
-    fontFamily: "'Space Grotesk',sans-serif",
+    background: "rgba(255,243,230,.04)",
+    border: "1px solid rgba(255,243,230,.12)",
+    borderRadius: 2,
+    padding: "8px 10px",
+    color: "#FFF3E6",
+    fontSize: 12.5,
+    fontFamily: "'JetBrains Mono','SF Mono',ui-monospace,monospace",
     outline: "none",
   },
   sendBtn: {
-    padding: "10px 14px",
-    border: "none",
-    borderRadius: 10,
-    background: CLAU.orange,
-    color: "#fff",
-    fontSize: 13,
-    fontWeight: 600,
+    padding: "8px 14px",
+    border: "1px solid rgba(232,117,59,.4)",
+    borderRadius: 2,
+    background: "rgba(232,117,59,.15)",
+    color: CLAU.orange,
+    fontSize: 14,
+    fontWeight: 400,
     cursor: "pointer",
-    fontFamily: "'Space Grotesk',sans-serif",
+    fontFamily: "'VT323',monospace",
+    letterSpacing: ".1em",
+    textTransform: "uppercase",
+    transition: "all .12s",
   },
 };
 
@@ -1338,12 +1343,18 @@ function Inner() {
   // Sub-emotion cycler: even while idling in one mood, the face drifts across
   // a small pool every 12-30s so the creature never looks frozen. Faster for
   // energetic moods (joyful/feral), slower for low-arousal moods (tired/sleeping).
+  // No immediate reroll on mood change — the next scheduled tick picks a face
+  // from the new pool, avoiding a visible snap when ambient beats briefly lock
+  // a different mood.
   const [subFace, setSubFace] = useState<ReactionFace>("soft");
+  const subFacePoolRef = useRef<ReactionFace[]>(MOOD_FACES[effectiveMood] ?? ["soft"]);
   useEffect(() => {
     const pool = MOOD_FACES[effectiveMood] ?? ["soft"];
-    // Immediate pick on mood change so the face snaps to the new mood.
-    setSubFace(pool[Math.floor(Math.random() * pool.length)]);
-    if (pool.length <= 1) return; // no cycle needed
+    subFacePoolRef.current = pool;
+    if (pool.length <= 1) {
+      setSubFace(pool[0]);
+      return;
+    }
     const isEnergetic =
       effectiveMood === "joyful" ||
       effectiveMood === "feral" ||
@@ -1352,14 +1363,14 @@ function Inner() {
       effectiveMood === "plotting" ||
       effectiveMood === "hungry";
     const isCalm = effectiveMood === "tired" || effectiveMood === "sleeping" || effectiveMood === "dissociating";
-    // Faster cycling reads as "alive" — a face that holds 20s feels frozen.
     const minMs = isEnergetic ? 3500 : isCalm ? 10000 : 6500;
     const maxMs = isEnergetic ? 7000 : isCalm ? 18000 : 12000;
     let alive = true;
     let handle: ReturnType<typeof setTimeout> | null = null;
     const tick = () => {
       if (!alive) return;
-      setSubFace(pool[Math.floor(Math.random() * pool.length)]);
+      const p = subFacePoolRef.current;
+      setSubFace(p[Math.floor(Math.random() * p.length)]);
       handle = setTimeout(tick, minMs + Math.random() * (maxMs - minMs));
     };
     handle = setTimeout(tick, minMs + Math.random() * (maxMs - minMs));
@@ -1917,8 +1928,47 @@ function Inner() {
     });
   }, []);
 
-  // Evolution ceremony — fires when stage advances
-  const prevStageRef = useRef<Stage>(clau.stage);
+  // ── Resizable chat panel ──────────────────────────────────────────────
+  const [chatWidth, setChatWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return 400;
+    try {
+      const saved = window.localStorage.getItem("clau:chat-width");
+      if (saved) {
+        const v = parseInt(saved, 10);
+        if (v >= 280 && v <= 720) return v;
+      }
+    } catch { /* noop */ }
+    return 400;
+  });
+  const latestWidthRef = useRef(chatWidth);
+
+  const onDragStart = useCallback((e: React.PointerEvent) => {
+    e.preventDefault();
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    const onMove = (ev: PointerEvent) => {
+      const newW = Math.max(280, Math.min(720, window.innerWidth - ev.clientX));
+      latestWidthRef.current = newW;
+      setChatWidth(newW);
+    };
+    const onUp = () => {
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      try { window.localStorage.setItem("clau:chat-width", String(latestWidthRef.current)); } catch { /* noop */ }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, []);
+
+  // Evolution ceremony — fires when SERVER stage advances (not local age).
+  // Server stage is authoritative; the local age-tick stage was causing
+  // spurious ceremonies (local age hits 800 after ~47min while server is
+  // still "baby" at 84 interactions).
+  const effectiveStage = (serverStage as Stage) ?? clau.stage;
+  const prevStageRef = useRef<Stage>(effectiveStage);
   const [ceremonyStageName, setCeremonyStageName] = useState<string | null>(null);
   // Memoir chapter authored by Opus 4.7 at the stage transition. Arrives
   // over SSE a few seconds after the local ceremony fires; the ceremony's
@@ -1938,14 +1988,9 @@ function Inner() {
   const catchUpIdRef = useRef(0);
   useEffect(() => {
     const prev = prevStageRef.current;
-    const next = clau.stage;
+    const next = effectiveStage;
     if (next !== prev) {
       prevStageRef.current = next;
-      // Fire the ceremony on any forward stage transition. Pre-memoir we
-      // gated to baby→teen and teen→adult because the ceremony was a flash
-      // with no content; with Opus 4.7 authoring a chapter at every
-      // transition (baby→child→teen→adult), all four stages deserve the
-      // moment.
       const order = ["egg", "baby", "child", "teen", "adult"];
       const fwd = order.indexOf(next) > order.indexOf(prev);
       if (fwd) {
@@ -1954,7 +1999,7 @@ function Inner() {
         playSound("evolution");
       }
     }
-  }, [clau.stage]);
+  }, [effectiveStage]);
 
   // Tour card: show on first visit, pin when NEXT_PUBLIC_DEMO_MODE=true.
   const dismissTour = useCallback(() => {
@@ -2577,7 +2622,10 @@ function Inner() {
   };
 
   return (
-    <div style={styles.root} className="clau-root">
+    <div
+      style={{ ...styles.root, "--chat-w": `${chatWidth}px` } as CSSProperties}
+      className="clau-root"
+    >
       <div style={styles.left} className="clau-left">
         <div style={styles.topRow} className="clau-top-row">
           <div>
@@ -2861,61 +2909,69 @@ function Inner() {
         </div>
       </div>
 
+      {/* Drag handle for resizing chat panel */}
+      <div
+        className="clau-drag-handle"
+        onPointerDown={onDragStart}
+      />
+
       <div style={styles.right} className="clau-feed-col">
         <div style={styles.chatHeader}>
-          <span>public chat</span>
+          <span>PUBLIC CHAT</span>
           <span>
-            {viewersLastHour} raising · {totalInteractions} interactions
+            {viewersLastHour} raising / {totalInteractions} total
           </span>
         </div>
         <div
           style={{
-            padding: "8px 14px",
-            borderBottom: "1px solid rgba(255,243,230,.08)",
-            background: "rgba(232,117,59,.06)",
+            padding: "6px 12px",
+            borderBottom: "1px solid rgba(255,243,230,.1)",
+            background: "rgba(46,58,31,.06)",
+            fontFamily: "'VT323',monospace",
           }}
         >
-          <span style={{ fontSize: 11.5, color: "rgba(255,243,230,.6)", lineHeight: 1.5 }}>
+          <span style={{ fontSize: 11, color: "rgba(255,243,230,.55)", lineHeight: 1.5, fontFamily: "'JetBrains Mono','SF Mono',ui-monospace,monospace" }}>
             One creature. The whole internet raises it.{" "}
-            <span style={{ color: "rgba(232,117,59,.9)" }}>Say something — it remembers you.</span>
+            <span style={{ color: "rgba(232,117,59,.85)" }}>Say something.</span>
           </span>
         </div>
         <div
           style={{
-            padding: "8px 12px",
-            borderBottom: "1px solid rgba(255,243,230,.08)",
+            padding: "6px 10px",
+            borderBottom: "1px solid rgba(255,243,230,.1)",
             display: "flex",
-            gap: 8,
+            gap: 6,
             alignItems: "center",
-            background: "#0a0a0a",
+            background: "rgba(14,18,8,.6)",
           }}
         >
           <span
             style={{
-              fontSize: 10,
-              opacity: 0.5,
-              letterSpacing: ".14em",
+              fontSize: 13,
+              letterSpacing: ".1em",
               textTransform: "uppercase",
-              color: "rgba(255,243,230,.55)",
+              color: "rgba(255,243,230,.45)",
+              fontFamily: "'VT323',monospace",
             }}
           >
-            your name
+            NAME:
           </span>
           <input
             value={visitorName}
             onChange={(e) => setVisitorName(e.target.value)}
-            placeholder="optional — globlet will remember you by it"
+            placeholder="anonymous"
             maxLength={40}
             style={{
               flex: 1,
-              background: "rgba(255,243,230,.04)",
-              border: "1px solid rgba(255,243,230,.08)",
-              borderRadius: 6,
-              padding: "4px 8px",
+              background: "rgba(255,243,230,.03)",
+              border: "1px solid rgba(255,243,230,.1)",
+              borderRadius: 2,
+              padding: "3px 6px",
               color: "rgba(255,243,230,.85)",
               fontSize: 12,
-              fontFamily: "'JetBrains Mono',monospace",
+              fontFamily: "'JetBrains Mono','SF Mono',ui-monospace,monospace",
               outline: "none",
+              letterSpacing: ".04em",
             }}
           />
         </div>
@@ -2926,6 +2982,15 @@ function Inner() {
           {isThinking && <TypingDots />}
         </div>
         <div style={{ ...styles.chatInputRow, position: "relative" }}>
+          <span
+            style={{
+              fontFamily: "'VT323',monospace",
+              fontSize: 16,
+              color: isThinking ? "rgba(232,117,59,.3)" : CLAU.orange,
+              animation: isThinking ? undefined : "clau-prompt-blink 1.2s steps(2) infinite",
+              flexShrink: 0,
+            }}
+          >&gt;</span>
           <input
             ref={chatInputRef}
             style={{
@@ -2933,7 +2998,7 @@ function Inner() {
               opacity: isThinking ? 0.55 : 1,
               cursor: isThinking ? "wait" : "text",
             }}
-            placeholder={isThinking ? "clau is thinking…" : "say something… or type /help"}
+            placeholder={isThinking ? "thinking..." : "say something or /help"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -2968,9 +3033,9 @@ function Inner() {
                   left: "50%",
                   transform: "translateX(-50%)",
                   pointerEvents: "none",
-                  fontFamily: "'JetBrains Mono',monospace",
-                  fontSize: xpFloat.crit ? 15 : 11,
-                  fontWeight: 700,
+                  fontFamily: "'VT323',monospace",
+                  fontSize: xpFloat.crit ? 18 : 14,
+                  fontWeight: 400,
                   color: xpFloat.crit ? "#ffb54a" : "#ffd93b",
                   textShadow: xpFloat.crit
                     ? "0 0 6px rgba(255, 181, 74, .55)"
@@ -3014,7 +3079,7 @@ function Inner() {
                 void run(v);
               }}
             >
-              {isThinking ? "…" : "send"}
+              {isThinking ? ".." : "SEND"}
             </button>
           </div>
         </div>

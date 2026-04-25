@@ -22,6 +22,15 @@ html, body {
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 243, 230, .1); border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
+.clau-feed-col ::-webkit-scrollbar { width: 6px; }
+.clau-feed-col ::-webkit-scrollbar-thumb {
+  background: rgba(232, 117, 59, .2);
+  border-radius: 0;
+  border: 1px solid rgba(232, 117, 59, .1);
+}
+.clau-feed-col ::-webkit-scrollbar-track {
+  background: rgba(46, 58, 31, .08);
+}
 
 /* Base pet animations */
 /* Non-uniform breath: body deforms (squish-up) instead of uniform zoom.
@@ -82,6 +91,7 @@ html, body {
   100% { opacity: 0;  transform: translate(24px,-44px) scale(1.05); }
 }
 @keyframes clau-caret { 0%,49%{opacity:1} 50%,100%{opacity:0} }
+@keyframes clau-prompt-blink { 0%,49%{opacity:1} 50%,100%{opacity:.25} }
 @keyframes clau-scan { 0%{transform:translateY(-100%)} 100%{transform:translateY(100%)} }
 @keyframes clau-live { 0%,100%{opacity:.45} 50%{opacity:1} }
 @keyframes clau-slidein { from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:translateY(0)} }
@@ -456,7 +466,7 @@ html, body {
    clips it completely off-screen on any desktop viewport. */
 .clau-root {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: minmax(0, 1fr) auto var(--chat-w, 400px);
 }
 .clau-feed-col {
   display: flex;
@@ -478,6 +488,9 @@ html, body {
     grid-template-columns: 1fr;
     grid-template-rows: auto auto;
     min-height: 100vh;
+  }
+  .clau-drag-handle {
+    display: none !important;
   }
   .clau-feed-col {
     border-left: none;
@@ -547,6 +560,62 @@ html, body {
   .clau-quick-bar > button {
     flex-shrink: 0;
   }
+}
+
+/* ── Retro chat panel ───────────────────────────────────────────────── */
+.clau-feed-col {
+  background:
+    repeating-linear-gradient(0deg, rgba(0,0,0,.04) 0px, rgba(0,0,0,.04) 1px, transparent 1px, transparent 3px),
+    linear-gradient(180deg, #0e1208 0%, #0a0e06 40%, #0c0a06 100%);
+}
+/* Drag handle — pixel-art seam between LCD and chat */
+.clau-drag-handle {
+  width: 6px;
+  cursor: col-resize;
+  background:
+    repeating-linear-gradient(180deg, rgba(255,243,230,.06) 0px, rgba(255,243,230,.06) 2px, transparent 2px, transparent 4px);
+  border-left: 1px solid rgba(255,243,230,.08);
+  border-right: 1px solid rgba(255,243,230,.04);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 10;
+  transition: background .15s;
+}
+.clau-drag-handle:hover {
+  background:
+    repeating-linear-gradient(180deg, rgba(232,117,59,.18) 0px, rgba(232,117,59,.18) 2px, transparent 2px, transparent 4px);
+  border-left-color: rgba(232,117,59,.3);
+}
+.clau-drag-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 24px;
+  background:
+    repeating-linear-gradient(180deg, rgba(255,243,230,.2) 0px, rgba(255,243,230,.2) 2px, transparent 2px, transparent 6px);
+  border-radius: 1px;
+}
+
+/* Retro pixel-frame chat bubbles */
+.clau-msg-clau {
+  padding: 6px 10px;
+  margin: 3px 0;
+  background: rgba(232,117,59,.08);
+  border: 1px solid rgba(232,117,59,.22);
+  border-radius: 0 4px 4px 0;
+  border-left: 3px solid #E8753B;
+  position: relative;
+  animation: clau-slidein .22s ease-out;
+  image-rendering: pixelated;
+}
+.clau-msg-you {
+  padding: 3px 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  animation: clau-slidein .22s ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
