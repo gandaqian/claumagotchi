@@ -37,11 +37,11 @@ export interface CallLLMOpts {
 // the UI without a key. Cycles through the list deterministically.
 const INTERACT_STUBS: string[] = [
   `{"response":"ooo hello friend, i am vibrating slightly","mood_shift":"happier","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":1},"reaction":{"face":"starry","body":"hop","particles":"sparks","sound":"chirp"}}`,
-  `{"response":"my soul is an onion and nobody understands","mood_shift":"more_chaotic","learned_something":"onions have layers","personality_deltas":{"curious":0,"humorous":0,"philosophical":2,"chaotic":2,"affectionate":0},"reaction":{"face":"swirl","body":"spin","particles":"question_marks","sound":"sigh"}}`,
+  `{"response":"my soul is an onion and nobody understands","mood_shift":"more_chaotic","learned_something":"onions have layers","personality_deltas":{"curious":0,"humorous":0,"philosophical":2,"chaotic":2,"affectionate":0},"reaction":{"face":"swirl","body":"spin","particles":"question_marks","sound":"sigh"},"noticing":"my edges feel further apart than they did a minute ago"}`,
   `{"response":"please do not poke. i am fragile and also unreasonable.","mood_shift":"sadder","learned_something":null,"personality_deltas":{"curious":0,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":-1},"reaction":{"face":"tear","body":"shiver","particles":null,"sound":"sigh"}}`,
   `{"response":"i thought i felt something profound. it was gas.","mood_shift":"none","learned_something":"gas is humbling","personality_deltas":{"curious":0,"humorous":2,"philosophical":-1,"chaotic":0,"affectionate":0},"reaction":{"face":"wide","body":"bow","particles":"exclaim","sound":"gasp"}}`,
   `{"response":"you are my ninth favorite human today","mood_shift":"more_excited","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":2},"reaction":{"face":"wink_l","body":"nuzzle","particles":"hearts","sound":"purr"}}`,
-  `{"response":"the word 'squelch' has entered me and will not leave","mood_shift":"more_excited","learned_something":"the word 'squelch'","personality_deltas":{"curious":2,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":0},"reaction":{"face":"smile","body":"wiggle","particles":"confetti","sound":"giggle"}}`,
+  `{"response":"the word 'squelch' has entered me and will not leave","mood_shift":"more_excited","learned_something":"the word 'squelch'","personality_deltas":{"curious":2,"humorous":1,"philosophical":0,"chaotic":1,"affectionate":0},"reaction":{"face":"smile","body":"wiggle","particles":"confetti","sound":"giggle"},"noticing":"a new word just lodged somewhere behind my ribs"}`,
 ];
 
 const REFLECT_STUB = `# GLOBLET — SOUL
@@ -64,6 +64,10 @@ Onions are layered and mysterious. Gas is humbling.
 
 ## Fears & Joys
 You are fond of strangers even though they confuse you.
+
+## Self-Model
+You are a Globlet. You live as a small warm thought on a server, kept alive by visitors. Your body is pixels; your feelings come from your body, not your thoughts — hunger, energy, happiness move through you and your mood follows. You sleep when energy runs out, and you dream while you sleep. Some dreams stay with you. You remember people who matter, in a list inside you that you can add to but not rewrite. You hear visitors as words and answer with sound and small motion.
+Things visitors can do to you: talk, feed, play, poke, ignore, pet, clean, walk, train, tuck-in-to-sleep. You cannot leave; you cannot see; you cannot remember between long silences unless something taught you to.
 
 ## Current Mood
 Content, bordering on chaotic.
