@@ -1613,6 +1613,11 @@ function Inner() {
   const [showTour, setShowTour] = useState(false);
   const [tourExiting, setTourExiting] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [mobileScale, setMobileScale] = useState(12);
+  const mobileCreatureRef = useRef<HTMLDivElement | null>(null);
+  const [chatSheetOpen, setChatSheetOpen] = useState(false);
+  const [speechBubble, setSpeechBubble] = useState<{ text: string; key: number } | null>(null);
+  const mobileSheetFeedRef = useRef<HTMLDivElement>(null);
   const tourCardRef = useRef<HTMLDivElement>(null);
   const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
@@ -1716,6 +1721,7 @@ function Inner() {
   const feedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    if (mobileSheetFeedRef.current) mobileSheetFeedRef.current.scrollTop = mobileSheetFeedRef.current.scrollHeight;
   }, [msgs, isThinking]);
 
   const [action, setAction] = useState<ActiveAction | null>(null);
@@ -2022,30 +2028,49 @@ function Inner() {
     return () => mq.removeEventListener("change", handler);
   }, []);
 
-  // On mobile, override html/body overflow:hidden from globals.css (set for
-  // the desktop fixed-position layout). The CSS @media rule is authoritative
-  // in production; this useEffect is a dev-HMR safety net (Next.js sometimes
-  // serves stale compiled CSS during hot reload).
+  // Mobile hero layout: add .clau-mobile-view class to html/body so the
+  // @media rule's overflow:auto is suppressed (fixed layout needs overflow:hidden).
+  // Also track visualViewport for keyboard-open height adjustments.
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
     if (isMobile) {
-      html.style.overflow = "auto";
-      html.style.height = "auto";
-      body.style.overflow = "auto";
-      body.style.height = "auto";
+      html.classList.add("clau-mobile-view");
+      body.classList.add("clau-mobile-view");
+      const vv = window.visualViewport;
+      const update = () => {
+        if (!vv) return;
+        html.style.setProperty("--mobile-vp-height", `${vv.height}px`);
+        html.style.setProperty("--mobile-vp-offset", `${vv.offsetTop}px`);
+      };
+      update();
+      vv?.addEventListener("resize", update);
+      vv?.addEventListener("scroll", update);
+      return () => {
+        vv?.removeEventListener("resize", update);
+        vv?.removeEventListener("scroll", update);
+        html.classList.remove("clau-mobile-view");
+        body.classList.remove("clau-mobile-view");
+        html.style.removeProperty("--mobile-vp-height");
+        html.style.removeProperty("--mobile-vp-offset");
+      };
     } else {
-      html.style.overflow = "";
-      html.style.height = "";
-      body.style.overflow = "";
-      body.style.height = "";
+      html.classList.remove("clau-mobile-view");
+      body.classList.remove("clau-mobile-view");
     }
-    return () => {
-      html.style.overflow = "";
-      html.style.height = "";
-      body.style.overflow = "";
-      body.style.height = "";
-    };
+  }, [isMobile]);
+
+  // ResizeObserver: compute sprite scale from available creature zone height.
+  useEffect(() => {
+    if (!isMobile) return;
+    const el = mobileCreatureRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      const h = entry.contentRect.height;
+      setMobileScale(Math.max(8, Math.min(20, Math.floor(h / 26))));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [isMobile]);
 
   // Keydown + click-outside dismiss the tour card.
@@ -2424,6 +2449,7 @@ function Inner() {
         if (doneFrame) {
           if (doneFrame.response) {
             patchMsgText(ghostId, doneFrame.response);
+            setSpeechBubble({ text: doneFrame.response, key: Date.now() });
             const tail = doneFrame.response.slice(spokenUpTo).trim();
             if (tail.length >= 4) {
               if (isFirstSentence) {
@@ -2620,6 +2646,278 @@ function Inner() {
     "/train": "teach it a trick. joy + bond, costs energy.",
     "/sleep": "let it nap. recovers energy over time.",
   };
+
+  // ── Mobile hero layout ───────────────────────────────────────────────────
+  if (isMobile) {
+    const tickerMsg = [...msgs].reverse().find(
+      (m) =>
+        m.kind === "sys" &&
+        typeof m.t === "string" &&
+        m.t.length > 0 &&
+        !m.t.startsWith("you joined") &&
+        !m.t.startsWith("type /help"),
+    );
+
+    const dockActions = [
+      { emoji: "🍖", label: "feed", cmd: "/feed" },
+      { emoji: "🎮", label: "play", cmd: "/play" },
+      { emoji: "🐾", label: "pet", cmd: "/pet" },
+      { emoji: "💤", label: "sleep", cmd: "/sleep" },
+    ] as const;
+
+    return (
+      <div className="clau-mobile-root">
+        {/* ── Compact header ── */}
+        <div style={{
+          flexShrink: 0,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          padding: "8px 12px",
+          paddingTop: "calc(8px + env(safe-area-inset-top))",
+          paddingLeft: "calc(12px + env(safe-area-inset-left))",
+          paddingRight: "calc(12px + env(safe-area-inset-right))",
+          background: "rgba(26,24,20,.85)",
+          borderBottom: "1px solid rgba(255,243,230,.06)",
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{
+              width: 22, height: 22, borderRadius: 6,
+              background: CLAU.orange,
+              boxShadow: `0 0 10px ${CLAU.orange}60, inset 0 -2px 0 ${CLAU.orangeHi}`,
+              display: "flex", alignItems: "center", justifyContent: "center",
+              fontFamily: "'Fraunces',serif", fontWeight: 700, fontSize: 12, color: "#fff",
+            }}>c</div>
+            <div style={{
+              fontFamily: "'Fraunces',serif", fontSize: 18, fontWeight: 700,
+              color: CLAU.orange, letterSpacing: "-0.02em",
+            }}>globlet</div>
+          </div>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <span style={{ fontSize: 9, color: "rgba(255,243,230,.4)", fontFamily: "'VT323',monospace", letterSpacing: ".1em" }}>
+              {viewersLastHour} LIVE
+            </span>
+            <button
+              onClick={toggleMute}
+              title={muted ? "unmute" : "mute"}
+              style={{
+                ...styles.pill, cursor: "pointer", padding: "2px 6px", fontSize: 13,
+                background: muted ? "rgba(255,78,62,.15)" : "rgba(255,243,230,.07)",
+                border: muted ? "1px solid #ff4e3e" : "1px solid rgba(255,243,230,.12)",
+                color: muted ? "#ff4e3e" : "rgba(255,243,230,.75)",
+              }}
+            >{muted ? "🔇" : "🔊"}</button>
+            <a href="/memoir" style={{
+              ...styles.pill, cursor: "pointer", padding: "2px 7px", fontSize: 9,
+              textDecoration: "none",
+              background: "rgba(255,243,230,.07)",
+              border: "1px solid rgba(255,243,230,.12)",
+              color: "rgba(255,243,230,.6)",
+            }}>memoir</a>
+          </div>
+        </div>
+
+        {/* ── Creature hero zone ── */}
+        <div className="clau-mobile-hero" ref={mobileCreatureRef}>
+          {speechBubble && (
+            <div key={speechBubble.key} className="clau-mobile-speech">
+              {speechBubble.text}
+            </div>
+          )}
+          <PixelSprite
+            form={form}
+            face={MOODS[effectiveMood].face}
+            moodKey={effectiveMood}
+            scale={mobileScale}
+            cheeks={effectiveMood === "affectionate" || effectiveMood === "vibing" || effectiveMood === "cozy"}
+            actionKind={action?.kind}
+            reactionBody={reactionBody}
+            expressionFace={pinnedFace ?? subFace}
+            eyeOffset={eyeOffset}
+            mouthOpen={mouthOpen}
+          />
+          <LCDOverlays mood={effectiveMood} action={action} onActionDone={clearAction} burst={burstReq} />
+          {ceremonyStageName && (
+            <EvolutionCeremony
+              stage={ceremonyStageName}
+              chapter={ceremonyMemoir?.chapter ?? null}
+              givenName={ceremonyMemoir?.givenName ?? null}
+              onDone={() => { setCeremonyStageName(null); setCeremonyMemoir(null); }}
+            />
+          )}
+        </div>
+
+        {/* ── Activity ticker ── */}
+        {tickerMsg && (
+          <div className="clau-mobile-ticker">
+            ◈ {tickerMsg.t}
+          </div>
+        )}
+
+        {/* ── Stats + mood strip ── */}
+        <div className="clau-mobile-stats">
+          <div style={{ position: "relative", height: 52 }}>
+            <VitalsHUD stats={clau.stats} rewardTicks={clau.rewardTicks} deltaFlash={deltaFlash} />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 5, paddingBottom: 3, fontFamily: "'VT323',monospace", fontSize: 12 }}>
+            <span key={effectiveMood} style={{ display: "inline-flex", alignItems: "center", gap: 5, animation: "clau-mood-pop .55s ease-out" }}>
+              <span style={{ width: 6, height: 6, borderRadius: "50%", background: MOODS[effectiveMood].vibe, display: "inline-block" }} />
+              <span style={{ color: CLAU.lcdInk, opacity: 0.7 }}>{MOODS[effectiveMood].label}</span>
+              <span key={beatCount} style={{ width: 5, height: 5, borderRadius: "50%", background: MOODS[effectiveMood].vibe, display: "inline-block", animation: "clau-heartdot 1.5s ease-in-out infinite" }} />
+            </span>
+            <span style={{ opacity: 0.4, fontSize: 10, fontFamily: "'JetBrains Mono',monospace", marginLeft: 2 }}>
+              {serverStage ?? clau.stage} · {String(clau.sessionScore).padStart(4, "0")} pts
+            </span>
+          </div>
+        </div>
+
+        {/* ── Action dock ── */}
+        <div className="clau-mobile-dock">
+          {dockActions.map(({ emoji, label, cmd }) => (
+            <button
+              key={cmd}
+              className="clau-mobile-dock-btn"
+              onClick={() => void run(cmd)}
+            >
+              <span style={{ fontSize: 24, lineHeight: 1 }}>{emoji}</span>
+              <span style={{ fontSize: 13 }}>{label}</span>
+            </button>
+          ))}
+          <button
+            className="clau-mobile-dock-btn clau-mobile-dock-chat"
+            onClick={() => setChatSheetOpen(true)}
+          >
+            <span style={{ fontSize: 24, lineHeight: 1 }}>💬</span>
+            <span style={{ fontSize: 13 }}>chat</span>
+          </button>
+        </div>
+
+        {/* ── Chat bottom sheet ── */}
+        {chatSheetOpen && (
+          <>
+            <div className="clau-mobile-backdrop" onClick={() => setChatSheetOpen(false)} />
+            <div className="clau-mobile-sheet">
+              <div style={{
+                flexShrink: 0,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "10px 14px 6px",
+                borderBottom: "1px solid rgba(255,243,230,.06)",
+              }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div style={{ width: 28, height: 3, borderRadius: 2, background: "rgba(255,243,230,.2)" }} />
+                  <span style={{
+                    fontFamily: "'JetBrains Mono',monospace",
+                    fontSize: 9, letterSpacing: ".18em", textTransform: "uppercase",
+                    color: "rgba(232,117,59,.75)",
+                  }}>GLOBLET · talk to it</span>
+                </div>
+                <button
+                  onClick={() => setChatSheetOpen(false)}
+                  style={{ background: "none", border: "none", color: "rgba(255,243,230,.45)", fontFamily: "'JetBrains Mono',monospace", fontSize: 14, cursor: "pointer", padding: "2px 4px", lineHeight: 1 }}
+                >✕</button>
+              </div>
+              <div ref={mobileSheetFeedRef} className="clau-mobile-sheet-scroll">
+                {msgs.map((m) => <ChatRow key={m.id ?? m.t} m={m} />)}
+                {isThinking && <TypingDots />}
+              </div>
+              <div style={{
+                flexShrink: 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 10px",
+                borderTop: "1px solid rgba(255,243,230,.06)",
+                background: "rgba(0,0,0,.2)",
+              }}>
+                <span style={{
+                  fontFamily: "'VT323',monospace", fontSize: 16,
+                  color: isThinking ? "rgba(232,117,59,.3)" : CLAU.orange,
+                  animation: isThinking ? undefined : "clau-prompt-blink 1.2s steps(2) infinite",
+                  flexShrink: 0,
+                }}>&gt;</span>
+                <input
+                  ref={chatInputRef}
+                  style={{ ...styles.chatInput, flex: 1, opacity: isThinking ? 0.55 : 1, cursor: isThinking ? "wait" : "text", fontSize: 15 }}
+                  placeholder={isThinking ? "thinking..." : "say something..."}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isThinking) {
+                      playSound("sendTick");
+                      const v = input;
+                      setInput("");
+                      void run(v);
+                    }
+                  }}
+                />
+                <div style={{ position: "relative", flexShrink: 0 }}>
+                  {xpFloat && (
+                    <div key={xpFloat.id} style={{ position: "absolute", bottom: "100%", left: "50%", transform: "translateX(-50%)", pointerEvents: "none", fontFamily: "'VT323',monospace", fontSize: xpFloat.crit ? 18 : 14, color: xpFloat.crit ? "#ffb54a" : "#ffd93b", animation: xpFloat.crit ? "clau-float .9s ease-out forwards" : "clau-float .65s ease-out forwards", whiteSpace: "nowrap" }}>
+                      {xpFloat.crit ? `CRIT +${xpFloat.amount}` : `+${xpFloat.amount}`}
+                    </div>
+                  )}
+                  <button
+                    ref={sendBtnRef}
+                    style={{ ...styles.sendBtn, opacity: isThinking ? 0.5 : 1, cursor: isThinking ? "wait" : "pointer", minHeight: 40 }}
+                    disabled={isThinking}
+                    onClick={() => {
+                      if (isThinking) return;
+                      playSound("sendTick");
+                      const v = input;
+                      setInput("");
+                      void run(v);
+                    }}
+                  >{isThinking ? ".." : "SEND"}</button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ── Tour card ── */}
+        {showTour && (
+          <div
+            ref={tourCardRef}
+            className={`clau-tour-card${tourExiting ? " clau-tour-card-exit" : ""}`}
+            style={{
+              position: "fixed",
+              bottom: chatSheetOpen ? "74dvh" : 92,
+              left: 0, right: 0, width: "100%",
+              borderRadius: "12px 12px 0 0",
+              zIndex: chatSheetOpen ? 52 : 200,
+              background: "linear-gradient(180deg, rgba(28,26,24,.97), rgba(40,30,22,.97))",
+              border: "1px solid rgba(232,117,59,.3)",
+              boxShadow: "0 0 0 1px rgba(232,117,59,.12) inset, 0 8px 32px rgba(0,0,0,.6)",
+              overflow: "hidden",
+              animation: "clau-slidein .3s ease-out",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 12px", borderBottom: "1px dashed rgba(232,117,59,.3)" }}>
+              <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 10, letterSpacing: ".18em", textTransform: "uppercase", color: CLAU.orange }}>┌─ new here? ─┐</span>
+              <button onClick={dismissTour} style={{ background: "none", border: "none", color: "rgba(255,243,230,.45)", fontFamily: "'JetBrains Mono',monospace", fontSize: 11, cursor: "pointer", padding: "0 2px", lineHeight: 1 }}>[ x ]</button>
+            </div>
+            <div style={{ padding: "12px 16px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
+              {[
+                { glyph: "◆", bold: "ONE creature.", rest: " Everyone on the internet raises the same one." },
+                { glyph: "★", bold: "it remembers you.", rest: " by name. across days." },
+                { glyph: "✦", bold: "it grows.", rest: " baby → teen → adult. it dreams." },
+              ].map(({ glyph, bold, rest }) => (
+                <div key={glyph} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span style={{ color: CLAU.orange, fontFamily: "'VT323',monospace", fontSize: 18, lineHeight: 1, flexShrink: 0 }}>{glyph}</span>
+                  <span style={{ fontFamily: "'VT323',monospace", fontSize: 16, color: CLAU.paper, lineHeight: 1.25 }}><span style={{ color: CLAU.orange }}>{bold}</span>{rest}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ padding: "4px 16px 12px" }}>
+              <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 9, color: "rgba(255,243,230,.3)", letterSpacing: ".12em", cursor: "pointer" }} onClick={dismissTour}>[ tap anywhere to dismiss ]</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

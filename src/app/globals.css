@@ -473,11 +473,10 @@ html, body {
   flex-direction: column;
 }
 @media (max-width: 768px) {
-  /* Stack the LCD and chat panel and let the document scroll — the inline
-     `position: fixed; overflow: hidden` on .clau-root otherwise clips the
-     chat entirely off-screen on phones. The html/body overflow:hidden is set
-     for the desktop fixed-position layout; override it so mobile can scroll. */
-  html, body {
+  /* When the mobile hero layout is active (.clau-mobile-view on html/body),
+     the root is fixed-position — skip the scroll override. For the old
+     desktop-stacked fallback (no .clau-mobile-view), keep scroll enabled. */
+  html:not(.clau-mobile-view), body:not(.clau-mobile-view) {
     overflow: auto !important;
     height: auto !important;
   }
@@ -616,6 +615,158 @@ html, body {
   font-size: 13px;
   line-height: 1.4;
   animation: clau-slidein .22s ease-out;
+}
+
+/* ── Mobile hero layout — creature-first, chat opt-in ─────────────────── */
+@keyframes clau-bubble-fade {
+  0%   { opacity: 0; transform: translateY(-5px); }
+  8%   { opacity: 1; transform: translateY(0); }
+  72%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes clau-sheet-up {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+
+.clau-mobile-root {
+  position: fixed;
+  left: 0; right: 0;
+  top: var(--mobile-vp-offset, 0px);
+  height: var(--mobile-vp-height, 100dvh);
+  display: flex;
+  flex-direction: column;
+  background: #1c1a18;
+  color: #FFF3E6;
+  overflow: hidden;
+  font-family: 'Space Grotesk', -apple-system, sans-serif;
+}
+/* Hero: creature takes the bulk of the screen */
+.clau-mobile-hero {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at 50% 110%, #3a2a1e 0%, #1c1a18 55%),
+              linear-gradient(180deg, #241f1a 0%, #1c1a18 100%);
+}
+/* Speech bubble floats over the creature, auto-fades in 6s */
+.clau-mobile-speech {
+  position: absolute;
+  top: 10px; left: 10px; right: 10px;
+  background: rgba(10,8,6,.88);
+  border: 1px solid rgba(232,117,59,.3);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: 'VT323', monospace;
+  font-size: 17px;
+  line-height: 1.35;
+  color: #FFF3E6;
+  pointer-events: none;
+  z-index: 10;
+  animation: clau-bubble-fade 6s ease-out forwards;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* Activity ticker — one dim line below the hero */
+.clau-mobile-ticker {
+  flex: 0 0 auto;
+  height: 26px;
+  line-height: 26px;
+  padding: 0 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: rgba(255,243,230,.35);
+  letter-spacing: .07em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-top: 1px solid rgba(255,243,230,.06);
+  background: rgba(0,0,0,.12);
+}
+/* Stat strip */
+.clau-mobile-stats {
+  flex: 0 0 auto;
+  padding: 2px 8px 0;
+}
+/* Action dock — large tap targets */
+.clau-mobile-dock {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255,243,230,.08);
+}
+.clau-mobile-dock-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: rgba(255,243,230,.05);
+  border: 1px solid rgba(255,243,230,.1);
+  border-radius: 10px;
+  cursor: pointer;
+  color: #FFF3E6;
+  padding: 6px 2px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background .1s, transform .08s;
+  font-family: 'VT323', monospace;
+}
+.clau-mobile-dock-btn:active {
+  background: rgba(232,117,59,.18);
+  border-color: rgba(232,117,59,.4);
+  transform: scale(0.93);
+}
+.clau-mobile-dock-chat {
+  background: rgba(232,117,59,.1);
+  border-color: rgba(232,117,59,.3);
+  color: #E8753B;
+}
+.clau-mobile-dock-chat:active {
+  background: rgba(232,117,59,.25);
+}
+/* Chat bottom sheet backdrop */
+.clau-mobile-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.55);
+  z-index: 50;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Chat bottom sheet */
+.clau-mobile-sheet {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  height: 74dvh;
+  z-index: 51;
+  display: flex;
+  flex-direction: column;
+  background: #0e0c0a;
+  border-radius: 14px 14px 0 0;
+  border-top: 1px solid rgba(232,117,59,.22);
+  border-left: 1px solid rgba(255,243,230,.06);
+  border-right: 1px solid rgba(255,243,230,.06);
+  padding-bottom: env(safe-area-inset-bottom);
+  overflow: hidden;
+  animation: clau-sheet-up .26s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+.clau-mobile-sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
