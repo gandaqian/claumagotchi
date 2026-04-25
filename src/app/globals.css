@@ -85,7 +85,10 @@ html, body {
 @keyframes clau-scan { 0%{transform:translateY(-100%)} 100%{transform:translateY(100%)} }
 @keyframes clau-live { 0%,100%{opacity:.45} 50%{opacity:1} }
 @keyframes clau-slidein { from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:translateY(0)} }
+@keyframes clau-tour-out { from{opacity:1; transform:translateY(0)} to{opacity:0; transform:translateY(8px)} }
 @keyframes clau-jitter { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-1px,1px)} 75%{transform:translate(1px,-1px)} }
+.clau-tour-card-exit { animation: clau-tour-out .18s ease-in forwards; }
+
 
 /* Ear/antennae occasional flick — mostly still with rare twitch */
 @keyframes clau-ear-twitch {
@@ -382,6 +385,49 @@ html, body {
   animation: clau-vitals-flash 0.85s steps(2) infinite;
 }
 
+/* Reward pulse — fires on any action that *intended* to raise a stat, even
+   if clamped at 100. Soft green glow on the stat card so a friendly chat
+   with joy=100 still feels like it landed. Distinct from the orange
+   critical-flash so reward ≠ warning. */
+@keyframes clau-vitals-reward {
+  0%   { box-shadow: inset 0 0 0 0 rgba(140, 220, 120, 0); background: transparent; }
+  25%  { box-shadow: inset 0 0 0 2px rgba(140, 220, 120, 0.55); background: rgba(140, 220, 120, 0.18); }
+  100% { box-shadow: inset 0 0 0 0 rgba(140, 220, 120, 0); background: transparent; }
+}
+.clau-vitals-reward {
+  animation: clau-vitals-reward 0.65s ease-out 1;
+  border-radius: 4px;
+}
+
+/* Dopamine Stack α keyframes ───────────────────────────────────────────── */
+/* Send button 120ms squish — scale down then spring back. */
+@keyframes clau-send-squish {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(0.94, 0.92); }
+  100% { transform: scale(1); }
+}
+.clau-send-squish {
+  animation: clau-send-squish 0.12s ease-out 1;
+}
+
+/* LCD bezel amber flash — 2px inset amber glow fading over 500ms.
+   Class-toggled like clau-vitals-bar.is-critical so rapid sends
+   don't retrigger from 0%. */
+@keyframes clau-bezel-flash-amber {
+  0%   { box-shadow: inset 0 0 0 2px rgba(232, 165, 59, 0.75); }
+  100% { box-shadow: inset 0 0 0 2px rgba(232, 165, 59, 0); }
+}
+.clau-bezel-flash-amber {
+  animation: clau-bezel-flash-amber 0.5s ease-out 1;
+}
+
+/* Quirk Souvenir tile entrance — spring pop from below. */
+@keyframes clau-learned-pop {
+  0%   { opacity: 0; transform: translateY(6px) scale(0.88); }
+  60%  { opacity: 1; transform: translateY(-2px) scale(1.04); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 /* Action body anims — replace mood outer anim while an action is active.
    All use transform only; inner breath/squash keeps running beneath these. */
 @keyframes clau-body-chew        { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-3px,6px)} 50%{transform:translate(0,2px)} 75%{transform:translate(3px,6px)} }
@@ -417,11 +463,51 @@ html, body {
   flex-direction: column;
 }
 @media (max-width: 768px) {
+  /* Stack the LCD and chat panel and let the document scroll — the inline
+     `position: fixed; overflow: hidden` on .clau-root otherwise clips the
+     chat entirely off-screen on phones. */
   .clau-root {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
     grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+    min-height: 100vh;
   }
   .clau-feed-col {
-    display: none;
+    border-left: none;
+    border-top: 1px solid rgba(255, 243, 230, 0.08);
+    /* Inline style on .clau-feed-col (via styles.right) sets minHeight:0;
+       override so the chat gets real space on mobile. */
+    min-height: 70vh !important;
+  }
+  /* Make Globlet the hero on mobile: collapse the header chrome so the LCD
+     lands inside the first viewport. Inline styles on these nodes require
+     !important to override. */
+  .clau-left {
+    padding: 12px 14px 18px !important;
+  }
+  .clau-top-row {
+    gap: 8px !important;
+  }
+  .clau-brand-sub {
+    display: none !important;
+  }
+  .clau-top-right {
+    gap: 6px !important;
+  }
+  .clau-live-row {
+    font-size: 10px !important;
+    gap: 8px !important;
+  }
+  .clau-pill-row > * {
+    font-size: 10px !important;
+    padding: 3px 7px !important;
+  }
+  /* The "form" pill ("always orange") is decorative branding — hide it on
+     narrow widths so stage/day/mute/tweaks stay one clean row. */
+  .clau-pill-form {
+    display: none !important;
   }
 }
 
@@ -440,3 +526,4 @@ html, body {
     animation: none !important;
   }
 }
+

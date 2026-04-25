@@ -18,7 +18,10 @@ type SoundKind =
   | "purr"
   | "sigh"
   | "giggle"
-  | "gasp";
+  | "gasp"
+  | "sendTick"
+  | "xpGain"
+  | "crit";
 
 let _ctx: AudioContext | null = null;
 let _muted = false;
@@ -76,11 +79,21 @@ function seq(
 
 export function setMuted(val: boolean) {
   _muted = val;
+  if (val && typeof window !== "undefined") window.speechSynthesis?.cancel();
   try {
     localStorage.setItem("clau:muted", val ? "1" : "0");
   } catch {
     // noop
   }
+}
+
+export function speakText(text: string) {
+  if (_muted || typeof window === "undefined") return;
+  const synth = window.speechSynthesis;
+  if (!synth) return;
+  synth.cancel();
+  const utt = new SpeechSynthesisUtterance(text);
+  synth.speak(utt);
 }
 
 export function loadMutedPref(): boolean {
@@ -165,6 +178,19 @@ export function playSound(kind: SoundKind) {
         tone(220, t, 0.05, "sine", 0.07);
         tone(440, t + 0.04, 0.08, "sine", 0.09);
         tone(660, t + 0.1, 0.08, "sine", 0.08);
+        break;
+      }
+      case "sendTick":
+        // Sharp 1400 Hz blip — instant send feedback
+        tone(1400, ctx().currentTime, 0.02, "square", 0.06);
+        break;
+      case "xpGain":
+        // Two-tone rising chirp — reward confirmation
+        seq([880, 1320], 0.06, 0.07, "triangle", 0.08);
+        break;
+      case "crit": {
+        // Bright ascending arpeggio — jackpot moment
+        seq([523, 659, 784, 1047, 1319], 0.07, 0.08, "square", 0.11);
         break;
       }
     }

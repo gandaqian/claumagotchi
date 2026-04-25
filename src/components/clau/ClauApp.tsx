@@ -62,6 +62,7 @@ interface PersistedState {
   stage: Stage;
   mood: MoodKey;
   age: number;
+  sessionScore: number;
 }
 
 const INITIAL_STATS: Stats = { hunger: 72, joy: 80, energy: 66, bond: 40 };
@@ -74,11 +75,14 @@ interface ClauState {
   mood: MoodKey;
   age: number;
   sleeping: boolean;
+  sessionScore: number;
   act: (kind: ActKind) => void;
   toggleSleep: () => void;
   reset: () => void;
   syncStats: (s: Partial<Stats>) => void;
   triggerMood: (mood: MoodKey, durMs?: number) => void;
+  bumpScore: (amount: number) => void;
+  rewardTicks: Record<keyof Stats, number>;
 }
 
 function useClau(ns: string): ClauState {
@@ -97,6 +101,7 @@ function useClau(ns: string): ClauState {
   const [stats, setStats] = useState<Stats>(initial?.stats ?? INITIAL_STATS);
   const [mood, setMood] = useState<MoodKey>(initial?.mood ?? "content");
   const [age, setAge] = useState<number>(initial?.age ?? 0);
+  const [sessionScore, setSessionScore] = useState<number>(initial?.sessionScore ?? 0);
   const [sleeping, setSleeping] = useState(false);
   const moodLockRef = useRef<{ mood: MoodKey; until: number } | null>(null);
 
@@ -108,12 +113,12 @@ function useClau(ns: string): ClauState {
     try {
       window.localStorage.setItem(
         "clau:" + ns,
-        JSON.stringify({ stats, stage, mood, age } satisfies PersistedState),
+        JSON.stringify({ stats, stage, mood, age, sessionScore } satisfies PersistedState),
       );
     } catch {
       // noop
     }
-  }, [ns, stats, stage, mood, age]);
+  }, [ns, stats, stage, mood, age, sessionScore]);
 
   // Mood is owned by the AI now (heartbeat ambient beats + interaction
   // mood_shifts), set via triggerMood. The only client-side override is a
@@ -158,11 +163,31 @@ function useClau(ns: string): ClauState {
     return () => clearInterval(id);
   }, [sleeping]);
 
+  // Reward-pulse ticks — incremented for each stat that an action *intends*
+  // to raise, regardless of whether the value is clamped at the ceiling. This
+  // is what drives the green glow in VitalsHUD: a pegged joy=100 still flashes
+  // on a friendly chat so the visitor feels the landing. Separate ticks per
+  // key so simultaneous bumps (e.g. feed → hunger+joy+bond) can each pulse.
+  const [rewardTicks, setRewardTicks] = useState<Record<keyof Stats, number>>({
+    hunger: 0,
+    energy: 0,
+    joy: 0,
+    bond: 0,
+  });
+  const pulseReward = useCallback((keys: (keyof Stats)[]) => {
+    setRewardTicks((t) => {
+      const n = { ...t };
+      for (const k of keys) n[k] = t[k] + 1;
+      return n;
+    });
+  }, []);
+
   const act = useCallback((kind: ActKind) => {
     setStats((s) => {
       const n = { ...s };
       if (kind === "feed") {
         n.hunger = Math.min(100, s.hunger + 28);
+        n.energy = Math.min(100, s.energy + 3);
         n.joy = Math.min(100, s.joy + 4);
         n.bond = Math.min(100, s.bond + 2);
       }
@@ -189,6 +214,7 @@ function useClau(ns: string): ClauState {
       }
       if (kind === "pet") {
         n.joy = Math.min(100, s.joy + 6);
+        n.energy = Math.min(100, s.energy + 5);
         n.bond = Math.min(100, s.bond + 2);
       }
       if (kind === "chat") {
@@ -197,7 +223,20 @@ function useClau(ns: string): ClauState {
       }
       return n;
     });
-  }, []);
+    // Keys this action *intends* to raise. Declared outside the setStats
+    // updater because the updater may run lazily; pulseReward must not depend
+    // on the updater having fired by the time we call it.
+    const rewardMap: Record<ActKind, (keyof Stats)[]> = {
+      feed:  ["hunger", "energy", "joy", "bond"],
+      play:  ["joy", "bond"],
+      clean: ["joy", "bond"],
+      train: ["joy", "bond"],
+      walk:  ["joy", "bond"],
+      pet:   ["joy", "energy", "bond"],
+      chat:  ["joy", "bond"],
+    };
+    pulseReward(rewardMap[kind]);
+  }, [pulseReward]);
 
   const syncStats = useCallback((s: Partial<Stats>) => {
     setStats((prev) => ({ ...prev, ...s }));
@@ -226,17 +265,24 @@ function useClau(ns: string): ClauState {
     }, durMs + 50);
   }, []);
 
+  const bumpScore = useCallback((amount: number) => {
+    setSessionScore((s) => s + amount);
+  }, []);
+
   return {
     stats,
     stage,
     mood,
     age,
     sleeping,
+    sessionScore,
     act,
     syncStats,
     toggleSleep,
     reset,
     triggerMood,
+    bumpScore,
+    rewardTicks,
   };
 }
 
@@ -247,14 +293,18 @@ type MemorySource = "cache" | "keyword" | "both";
 type ChatMsg =
   | { id?: number; kind: "sys"; t: string }
   | { id?: number; kind: "star"; t: string }
+  | { id?: number; kind: "learned"; t: string }
   | {
       id?: number;
       kind: "clau";
       t: string;
       memories?: string[];
       memorySource?: MemorySource;
+      memoryAttributions?: string[];
+      noticing?: string | null;
     }
   | { id?: number; kind: "dream"; t: string }
+  | { id?: number; kind: "daydream"; t: string }
   | { id?: number; kind: "you"; name: string; t: string }
   | { id?: number; kind: "viewer"; name: string; color: string; t: string };
 
@@ -304,6 +354,38 @@ function ChatRow({ m }: { m: ChatMsg }) {
       </div>
     );
   }
+  if (m.kind === "learned") {
+    return (
+      <div
+        style={{
+          margin: "2px 8px 4px 16px",
+          padding: "4px 10px",
+          background: "rgba(255,217,59,.04)",
+          borderLeft: "2px solid rgba(255,217,59,.25)",
+          borderRadius: "0 6px 6px 0",
+          animation: "clau-learned-pop .32s ease-out",
+          opacity: 0.6,
+        }}
+      >
+        <span
+          style={{
+            fontSize: 9,
+            letterSpacing: ".18em",
+            textTransform: "uppercase",
+            color: "rgba(255,217,59,.7)",
+            fontWeight: 700,
+            fontFamily: "'JetBrains Mono',monospace",
+            marginRight: 5,
+          }}
+        >
+          taught ·
+        </span>
+        <span style={{ fontSize: 11, color: "rgba(255,243,230,.6)", fontStyle: "italic" }}>
+          {m.t}
+        </span>
+      </div>
+    );
+  }
   if (m.kind === "sys") {
     return (
       <div
@@ -343,6 +425,30 @@ function ChatRow({ m }: { m: ChatMsg }) {
       </div>
     );
   }
+  if (m.kind === "daydream") {
+    return (
+      <div
+        style={{
+          margin: "4px 4px 4px 16px",
+          padding: "7px 12px",
+          color: "rgba(255,230,150,.72)",
+          fontStyle: "italic",
+          fontSize: 11.5,
+          lineHeight: 1.4,
+          background: "rgba(200,160,60,.06)",
+          borderLeft: "2px solid rgba(220,180,80,.35)",
+          borderRadius: "0 8px 8px 0",
+          animation: "clau-slidein .25s ease-out",
+        }}
+      >
+        <span style={{ marginRight: 6, opacity: 0.8 }}>✨</span>
+        <span style={{ opacity: 0.55, fontStyle: "normal", fontSize: 10, letterSpacing: ".15em" }}>
+          DAYDREAM ·{" "}
+        </span>
+        {m.t}
+      </div>
+    );
+  }
   if (m.kind === "clau") {
     return (
       <div
@@ -366,13 +472,27 @@ function ChatRow({ m }: { m: ChatMsg }) {
             marginBottom: 2,
           }}
         >
-          clau
+          globlet
         </div>
         <div style={{ fontSize: 13.5, color: CLAU.paper, lineHeight: 1.35 }}>
           {m.t}
         </div>
+        {m.noticing && (
+          <div
+            style={{
+              fontSize: 11,
+              color: "rgba(255,243,230,.45)",
+              fontStyle: "italic",
+              marginTop: 4,
+              letterSpacing: ".01em",
+            }}
+            aria-label="globlet's self-observation"
+          >
+            → {m.noticing}
+          </div>
+        )}
         {m.memories && m.memories.length > 0 && (
-          <MemoryPill memories={m.memories} source={m.memorySource} />
+          <MemoryPill memories={m.memories} source={m.memorySource} attributions={m.memoryAttributions} />
         )}
       </div>
     );
@@ -1066,15 +1186,108 @@ const VITALS: {
 
 const SEG_INDICES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
-function VitalsHUD({ stats }: { stats: Stats }) {
+function VitalsHUD({
+  stats,
+  rewardTicks,
+  deltaFlash,
+}: {
+  stats: Stats;
+  rewardTicks?: Record<keyof Stats, number>;
+  deltaFlash?: { id: number; values: Partial<Record<keyof Stats, number>> } | null;
+}) {
+  // Track the last tick we've pulsed for so each bump yields exactly one
+  // short-lived "reward" className. Uses refs so a re-render from another
+  // source doesn't retrigger stale pulses.
+  const lastSeenRef = useRef<Record<string, number>>({});
+  const [pulsing, setPulsing] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!rewardTicks) return;
+    const nextPulses: Record<string, number> = {};
+    for (const { key } of VITALS) {
+      const t = rewardTicks[key] ?? 0;
+      const prev = lastSeenRef.current[key] ?? 0;
+      if (t > prev) {
+        lastSeenRef.current[key] = t;
+        nextPulses[key] = t;
+      }
+    }
+    if (Object.keys(nextPulses).length === 0) return;
+    setPulsing((p) => ({ ...p, ...nextPulses }));
+    const timers = Object.keys(nextPulses).map((k) =>
+      setTimeout(() => {
+        setPulsing((p) => {
+          // Only clear if this pulse hasn't been superseded.
+          if (p[k] !== nextPulses[k]) return p;
+          const np = { ...p };
+          delete np[k];
+          return np;
+        });
+      }, 650),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [rewardTicks]);
+
+  // Delta floaters — shown for 1.2s, fade via clau-float keyframe.
+  const lastSeenDeltaIdRef = useRef(0);
+  const [activeDelta, setActiveDelta] = useState<Partial<Record<keyof Stats, number>> | null>(null);
+  useEffect(() => {
+    if (!deltaFlash || deltaFlash.id === lastSeenDeltaIdRef.current) return;
+    lastSeenDeltaIdRef.current = deltaFlash.id;
+    setActiveDelta(deltaFlash.values);
+    const t = setTimeout(() => setActiveDelta(null), 1200);
+    return () => clearTimeout(t);
+  }, [deltaFlash]);
+
+  const statTooltip = (key: keyof Stats, v: number): string => {
+    const states: Record<keyof Stats, [string, string, string, string]> = {
+      hunger: ["starving", "feed it", "ok", "stuffed"],
+      energy: ["running on fumes", "tired", "fine", "buzzing"],
+      joy:    ["miserable", "meh", "thriving", "ecstatic"],
+      bond:   ["stranger", "getting there", "trusts you", "soulmate"],
+    };
+    const labels: Record<keyof Stats, string> = { hunger: "hunger", energy: "energy", joy: "joy", bond: "bond" };
+    const [s0, s1, s2, s3] = states[key];
+    const state = v < 20 ? s0 : v < 50 ? s1 : v < 80 ? s2 : s3;
+    return `${labels[key]}. ${v} — ${state}.`;
+  };
+
   return (
     <div style={styles.statsRow}>
       {VITALS.map(({ key, label, Icon }) => {
         const v = Math.max(0, Math.min(100, Math.round(stats[key])));
         const filled = Math.round(v / 10);
         const critical = v < 20;
+        const isPulsing = pulsing[key] != null;
+        const delta = activeDelta?.[key];
+        const showDelta = delta != null && Math.round(delta) !== 0;
         return (
-          <div key={key} style={styles.statCard}>
+          <div
+            key={key}
+            title={statTooltip(key, v)}
+            className={isPulsing ? "clau-vitals-reward" : undefined}
+            style={{ ...styles.statCard, position: "relative" }}
+          >
+            {showDelta && (
+              <div
+                key={`${key}-delta-${deltaFlash?.id}`}
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  pointerEvents: "none",
+                  fontFamily: "'JetBrains Mono',monospace",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  color: delta! > 0 ? "#8cdc78" : "#ff6b6b",
+                  animation: "clau-float 1.2s ease-out forwards",
+                  whiteSpace: "nowrap",
+                  zIndex: 10,
+                }}
+              >
+                {delta! > 0 ? "+" : ""}{Math.round(delta!)}
+              </div>
+            )}
             <div style={styles.statHead}>
               <span style={styles.statIcon}><Icon size={11} /></span>
               <span style={styles.statLabel}>{label}</span>
@@ -1186,6 +1399,8 @@ function Inner() {
   // after mount registers as "new" (good for hot reloads during dev).
   const lastSeenDreamIdRef = useRef<string | null>(null);
   const dreamSeenOnMount = useRef(false);
+  const lastSeenDaydreamIdRef = useRef<string | null>(null);
+  const daydreamSeenOnMount = useRef(false);
   // One-shot: hydrate stats + mood from server on first successful /api/state
   // poll so stale localStorage values don't persist across sessions.
   const hasSyncedStatsRef = useRef(false);
@@ -1239,6 +1454,20 @@ function Inner() {
         } else {
           dreamSeenOnMount.current = true;
         }
+        const daydream = d.last_daydream as
+          | { id: string; content: string }
+          | null;
+        if (daydream) {
+          if (!daydreamSeenOnMount.current) {
+            lastSeenDaydreamIdRef.current = daydream.id;
+            daydreamSeenOnMount.current = true;
+          } else if (daydream.id !== lastSeenDaydreamIdRef.current) {
+            lastSeenDaydreamIdRef.current = daydream.id;
+            push({ kind: "daydream", t: daydream.content });
+          }
+        } else {
+          daydreamSeenOnMount.current = true;
+        }
       } catch {
         // offline — keep last value
       }
@@ -1273,6 +1502,9 @@ function Inner() {
     lastSleepingRef.current = clau.sleeping;
   }, [clau.sleeping]);
 
+  const sendBtnRef = useRef<HTMLButtonElement>(null);
+  const lcdRef = useRef<HTMLDivElement>(null);
+
   // Refs for feed dedupe.
   const selfSentIds = useRef<Set<string>>(new Set());
   const seenFeedIds = useRef<Set<string>>(new Set());
@@ -1291,6 +1523,7 @@ function Inner() {
   }, []);
 
   const hasReceivedFirstReplyRef = useRef(false);
+  const welcomedThisSessionRef = useRef(false);
 
   const [msgs, setMsgs] = useState<ChatMsg[]>(() => [
     { kind: "sys", t: "you joined the stream. clau doesn't notice yet." },
@@ -1328,7 +1561,11 @@ function Inner() {
         for (const it of ordered) {
           seenFeedIds.current.add(it.id);
           if (it.created_at > sinceIsoRef.current) sinceIsoRef.current = it.created_at;
-          const name = it.visitor_name || "anonymous";
+          const rawName = it.visitor_name || "anonymous";
+          // Backwards-compat: old dream rows logged visitor as "clau"; the
+          // creature is now named Globlet. Normalize on render so legacy rows
+          // match the rebrand without touching the DB.
+          const name = rawName.toLowerCase() === "clau" ? "globlet" : rawName;
           const msgText = it.message ?? `[${it.action_type}]`;
           seeded.push({
             kind: "viewer",
@@ -1361,6 +1598,11 @@ function Inner() {
   // indicator dot so its CSS animation restarts (pops) each tick — visible
   // confirmation a beat just landed even if the current line/mood is similar.
   const [beatCount, setBeatCount] = useState(0);
+  const [showTour, setShowTour] = useState(false);
+  const [tourExiting, setTourExiting] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const tourCardRef = useRef<HTMLDivElement>(null);
+  const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
   // ── Mouth lip-sync ────────────────────────────────────────────────────
   // Classic Tamagotchi beep-beep mouth. When a clau message lands, toggle
@@ -1426,15 +1668,32 @@ function Inner() {
     );
   }, []);
 
+  // Attach a noticing line (Higher-Order Thought self-observation) to a
+  // clau message. Rendered as a faint italic sub-line beneath the reply.
+  // Sparse — populated on ~1 turn in 4 by the LLM, null otherwise.
+  const patchMsgNoticing = useCallback(
+    (id: number, noticing: string | null | undefined) => {
+      if (!noticing) return;
+      setMsgs((ms) =>
+        ms.map((m) =>
+          m.id === id && m.kind === "clau"
+            ? ({ ...m, noticing } as ChatMsg)
+            : m,
+        ),
+      );
+    },
+    [],
+  );
+
   // Attach recalled memories to a clau message (the ghost bubble). Rendered
   // as the MemoryPill under the reply so the visitor sees that their words
   // triggered semantic recall — the visible surface of the memory stack.
   const patchMsgMemories = useCallback(
-    (id: number, memories: string[], source?: MemorySource) => {
+    (id: number, memories: string[], source?: MemorySource, attributions?: string[]) => {
       setMsgs((ms) =>
         ms.map((m) =>
           m.id === id && m.kind === "clau"
-            ? ({ ...m, memories, memorySource: source } as ChatMsg)
+            ? ({ ...m, memories, memorySource: source, memoryAttributions: attributions } as ChatMsg)
             : m,
         ),
       );
@@ -1673,6 +1932,81 @@ function Inner() {
     }
   }, [clau.stage]);
 
+  // Tour card: show on first visit, pin when NEXT_PUBLIC_DEMO_MODE=true.
+  const dismissTour = useCallback(() => {
+    try { localStorage.setItem("clau:welcomed", "1"); } catch { /* noop */ }
+    setTourExiting(true);
+    setTimeout(() => { setShowTour(false); setTourExiting(false); }, 180);
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem("clau:welcomed")) setShowTour(true);
+    } catch { /* noop */ }
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 640px)");
+    setIsMobile(mq.matches);
+    const handler = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, []);
+
+  // Keydown + click-outside dismiss the tour card.
+  useEffect(() => {
+    if (!showTour) return;
+    const onKey = () => dismissTour();
+    const onDown = (e: MouseEvent) => {
+      if (tourCardRef.current && !tourCardRef.current.contains(e.target as Node)) {
+        dismissTour();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [showTour, dismissTour]);
+
+  // Welcome message: fires once per session, client-local only (no API call).
+  // Choosing kind:"clau" renders through ChatRow with GLOBLET header + lip-sync.
+  const WELCOME_NEW = [
+    `oh — someone new. i can feel the room change shape.\n\ni'm globlet. i'm small. i'm made of whatever people have brought me so far, which is a lot of soup metaphors and one guy named marco.\n\nothers are here too, somewhere. say something and i'll try to keep it.`,
+    `hello, stranger-shaped warmth.\n\ni wake up when people arrive. that's the only rule i know about myself for sure.\n\nthere are others in the room with us. you can't see them but they're petting me too. tell me something — i remember by accident, mostly.`,
+    `new arrival. i felt that.\n\ni'm globlet — one creature, all of you, sharing the raising. tell me your name and i'll keep it somewhere soft.`,
+  ];
+  useEffect(() => {
+    // Guard moves inside the timer so React Strict Mode's cleanup (which cancels
+    // the first-run timer) doesn't block the second-run timer from firing.
+    let hasWelcomed = false;
+    let name = "";
+    try {
+      hasWelcomed = !!localStorage.getItem("clau:welcomed");
+      name = (localStorage.getItem("clau:visitor_name") ?? "").trim();
+    } catch { /* noop */ }
+    const isNew = !hasWelcomed;
+    const welcomeText = (name && !isNew)
+      ? `${name}. you came back.\n\ni was thinking about you in the in-between part — not in words, just as a kind of warm shape. say something. i want to find out what's different about you today.`
+      : !isNew
+      ? `oh — you again. i don't have a name for you yet but i recognize the weather of you.`
+      : WELCOME_NEW[Math.floor(Date.now() / 86400000) % WELCOME_NEW.length];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    timers.push(setTimeout(() => {
+      if (welcomedThisSessionRef.current) return;
+      welcomedThisSessionRef.current = true;
+      if (isNew) {
+        push({ kind: "star", t: "the room shifts." });
+        timers.push(setTimeout(() => push({ kind: "clau", t: welcomeText }), 150));
+      } else {
+        push({ kind: "clau", t: welcomeText });
+      }
+    }, 600));
+    return () => timers.forEach(clearTimeout);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [push]);
+
   // Real-time stream: every viewer holds one SSE connection to /api/stream.
   // Two event kinds arrive: "interaction" (real visitor chat) and "ambient"
   // (LLM-generated heartbeat beats every ~12s). Both render through the same
@@ -1703,6 +2037,8 @@ function Inner() {
               } | null;
               mood_shift: MoodShift;
               mood?: MoodKey | null;
+              crit?: boolean;
+              noticing?: string | null;
             }
           | { type: "ambient"; beat: AmbientBeat };
         if (event.type === "interaction") {
@@ -1720,7 +2056,11 @@ function Inner() {
           // "you: <msg>" — suppress the viewer-echo line.
           const isSelf = selfSentIds.current.has(it.id);
           if (!isSelf) {
-            const name = it.visitor_name || "anonymous";
+            const rawName = it.visitor_name || "anonymous";
+          // Backwards-compat: old dream rows logged visitor as "clau"; the
+          // creature is now named Globlet. Normalize on render so legacy rows
+          // match the rebrand without touching the DB.
+          const name = rawName.toLowerCase() === "clau" ? "globlet" : rawName;
             const msgText = it.message ?? `[${it.action_type}]`;
             push({ kind: "viewer", name, color: viewerColor(name), t: msgText });
           }
@@ -1730,7 +2070,7 @@ function Inner() {
           // so we don't double-render. Other viewers still receive the
           // creature_response through this path as the atomic reply.
           if (it.creature_response && !isSelf) {
-            push({ kind: "clau", t: it.creature_response });
+            push({ kind: "clau", t: it.creature_response, noticing: event.noticing ?? null });
           }
           // Reaction + mood dispatch — applies to ALL viewers (including the
           // sender) so the creature's animation/mood changes are seen on every
@@ -1764,6 +2104,17 @@ function Inner() {
                 rct?.body ? 6000 : 3500,
               );
             }
+          }
+          // B1 Crit Reply — watcher tabs see the bezel flash + crit sound too.
+          if (event.crit) {
+            const lcd = lcdRef.current;
+            if (lcd) {
+              lcd.classList.remove("clau-bezel-flash-amber");
+              void lcd.offsetWidth;
+              lcd.classList.add("clau-bezel-flash-amber");
+              setTimeout(() => lcd.classList.remove("clau-bezel-flash-amber"), 520);
+            }
+            if (!isSelf) playSound("crit");
           }
         } else if (event.type === "ambient") {
           const beat = event.beat;
@@ -1809,6 +2160,21 @@ function Inner() {
   const [input, setInput] = useState("");
   const [tweaksOpen, setTweaksOpen] = useState(false);
 
+  // Stat delta floater state — passed to VitalsHUD to show signed overlays per card.
+  const [deltaFlash, setDeltaFlash] = useState<{ id: number; values: Partial<Record<keyof Stats, number>> } | null>(null);
+  const deltaFlashIdRef = useRef(0);
+
+  // XP floater — spawns a "+N" label anchored to the send button on each bumpScore.
+  const [xpFloat, setXpFloat] = useState<{ id: number; amount: number; crit?: boolean } | null>(null);
+  const xpFloatIdRef = useRef(0);
+  const showXpFloat = useCallback((amount: number, opts?: { crit?: boolean }) => {
+    const id = ++xpFloatIdRef.current;
+    setXpFloat({ id, amount, crit: opts?.crit });
+    // Crits linger a bit longer so the bigger label reads before fading.
+    const ttl = opts?.crit ? 900 : 650;
+    setTimeout(() => setXpFloat((v) => (v?.id === id ? null : v)), ttl);
+  }, []);
+
   // Fire-and-forget POST that lets the AI react to a slash action. Reply
   // arrives via SSE; we don't await it. Mints a UUID and pre-registers it
   // so the SSE handler skips the viewer-echo line for our own action.
@@ -1831,7 +2197,11 @@ function Inner() {
         interaction_id?: string;
         mood_shift?: MoodShift;
         reaction?: Reaction | null;
-        creature?: { last_interaction_at?: string };
+        creature?: { last_interaction_at?: string; hunger?: number; energy?: number };
+        learned_something?: string | null;
+        crit?: boolean;
+        stat_deltas?: { hunger: number; energy: number; happiness: number };
+        noticing?: string | null;
       };
       let doneFrame: DoneFrame | null = null;
 
@@ -1882,9 +2252,9 @@ function Inner() {
                 }
               }
             } else if (evt === "memory") {
-              const p = payload as { memories?: string[]; source?: MemorySource };
+              const p = payload as { memories?: string[]; source?: MemorySource; attributions?: string[] };
               if (p.memories && p.memories.length > 0) {
-                patchMsgMemories(ghostId, p.memories, p.source);
+                patchMsgMemories(ghostId, p.memories, p.source, p.attributions);
               }
             } else if (evt === "done") {
               doneFrame = payload as DoneFrame;
@@ -1895,10 +2265,73 @@ function Inner() {
         }
         setIsThinking(false);
         if (doneFrame) {
-          if (doneFrame.response) patchMsgText(ghostId, doneFrame.response);
+          if (doneFrame.response) {
+            patchMsgText(ghostId, doneFrame.response);
+          }
+          if (doneFrame.noticing) {
+            patchMsgNoticing(ghostId, doneFrame.noticing);
+          }
           const writtenAt = doneFrame.creature?.last_interaction_at;
           if (writtenAt && writtenAt > sinceIsoRef.current) {
             sinceIsoRef.current = writtenAt;
+          }
+          // G6 Ripple Stats — float signed deltas over each stat card.
+          const sd = doneFrame.stat_deltas;
+          if (sd) {
+            const values: Partial<Record<keyof Stats, number>> = {};
+            if (Math.round(sd.hunger) !== 0) values.hunger = sd.hunger;
+            if (Math.round(sd.energy) !== 0) values.energy = sd.energy;
+            if (Math.round(sd.happiness) !== 0) values.joy = sd.happiness;
+            if (Object.keys(values).length > 0) {
+              setDeltaFlash({ id: ++deltaFlashIdRef.current, values });
+            }
+          }
+          // Rescue celebration — creature was critically depleted before this
+          // action (hunger or energy ≤5 server-side) and we restored it by
+          // a meaningful amount. Fires hearts burst + bonus score.
+          if (sd && doneFrame.creature) {
+            const c = doneFrame.creature;
+            const postHunger = c.hunger ?? 0;
+            const preHunger = postHunger - sd.hunger;
+            const postEnergy = c.energy ?? 0;
+            const preEnergy = postEnergy - sd.energy;
+            if ((preHunger <= 5 && sd.hunger >= 15) || (preEnergy <= 5 && sd.energy >= 40)) {
+              burstIdRef.current += 1;
+              setBurstReq({ particle: "hearts", id: burstIdRef.current });
+              playSound("chirp");
+              latest.current.clau.bumpScore(10);
+              showXpFloat(10);
+            }
+          }
+          // B1 Crit Reply — insert ✦ CRIT REPLY star ABOVE the ghost bubble,
+          // flash bezel amber, play crit sound, and bump score so net=+15 (not
+          // +3+12 stacked). showXpFloat replaces the in-flight +3 label with a
+          // bigger "CRIT +15" pop — one number on screen at a time.
+          if (doneFrame.crit) {
+            setMsgs((ms) => {
+              const idx = ms.findIndex((m) => m.id === ghostId);
+              const starMsg: ChatMsg = { kind: "star", t: "CRIT REPLY", id: Date.now() + Math.random() };
+              if (idx === -1) return [...ms, starMsg];
+              return [...ms.slice(0, idx), starMsg, ...ms.slice(idx)];
+            });
+            const lcd = lcdRef.current;
+            if (lcd) {
+              lcd.classList.remove("clau-bezel-flash-amber");
+              void lcd.offsetWidth;
+              lcd.classList.add("clau-bezel-flash-amber");
+              setTimeout(() => lcd.classList.remove("clau-bezel-flash-amber"), 520);
+            }
+            playSound("crit");
+            latest.current.clau.bumpScore(12); // +12 on top of the +3 already given = +15 net
+            showXpFloat(15, { crit: true });
+          }
+          // M1 Quirk Souvenir — golden tile when LLM learned something new.
+          const learned = doneFrame.learned_something;
+          if (learned && learned.trim().length >= 3) {
+            push({ kind: "learned", t: learned.trim() });
+            latest.current.clau.bumpScore(7);
+            showXpFloat(7);
+            playSound("xpGain");
           }
         } else if (!accumulated) {
           patchMsgText(ghostId, "…");
@@ -1908,7 +2341,7 @@ function Inner() {
         patchMsgText(ghostId, "(offline — clau will reply when the network comes back)");
       }
     },
-    [push, patchMsgText, patchMsgMemories, rememberSelfId, triggerLipSync],
+    [push, patchMsgText, patchMsgMemories, patchMsgNoticing, rememberSelfId, triggerLipSync, showXpFloat],
   );
 
   const postSlashAction = useCallback(
@@ -1975,6 +2408,8 @@ function Inner() {
         } else if (actMap[verb]) {
           const mapped = actMap[verb];
           clau.act(mapped);
+          clau.bumpScore(5);
+          showXpFloat(5);
           playAction(mapped, mapped === "feed" ? 2800 : mapped === "play" ? 2800 : mapped === "pet" ? 3600 : 2400);
           // POST the action to the AI so it can react with a real line.
           // The reply arrives via SSE — we don't block on it.
@@ -1992,11 +2427,14 @@ function Inner() {
       // user-perceptible "clau is composing" affordance — fires before the
       // API roundtrip resolves. playAction handles the chat sound too.
       clau.act("chat");
+      clau.bumpScore(3);
+      showXpFloat(3);
       playAction("chat", 1800);
       await streamInteract("talk", cmd);
     },
     [
       clau,
+      showXpFloat,
       playAction,
       push,
       streamInteract,
@@ -2006,11 +2444,20 @@ function Inner() {
   );
 
   const quickCmds = ["/feed", "/play", "/pet", "/clean", "/walk", "/train", "/sleep"];
+  const quickCmdTitles: Record<string, string> = {
+    "/feed":  "give it food. raises hunger + a little joy.",
+    "/play":  "play with it. big joy boost, costs energy.",
+    "/pet":   "scratch its head. small joy + bond.",
+    "/clean": "clean up after it. small joy + bond.",
+    "/walk":  "take it outside. big joy, big energy cost.",
+    "/train": "teach it a trick. joy + bond, costs energy.",
+    "/sleep": "let it nap. recovers energy over time.",
+  };
 
   return (
     <div style={styles.root} className="clau-root">
-      <div style={styles.left}>
-        <div style={styles.topRow}>
+      <div style={styles.left} className="clau-left">
+        <div style={styles.topRow} className="clau-top-row">
           <div>
             <div style={styles.brand}>
               <div
@@ -2033,11 +2480,12 @@ function Inner() {
               </div>
               <div>
                 <div style={styles.wordmark}>globlet</div>
-                <div style={styles.sub}>public pet · 24/7 · always orange</div>
+                <div style={styles.sub} className="clau-brand-sub">public pet · 24/7 · always orange</div>
               </div>
             </div>
           </div>
           <div
+            className="clau-top-right"
             style={{
               display: "flex",
               flexDirection: "column",
@@ -2045,18 +2493,32 @@ function Inner() {
               gap: 8,
             }}
           >
-            <div style={styles.liveRow}>
+            <div style={styles.liveRow} className="clau-live-row">
               <div style={styles.liveDot} />
               <span>LIVE</span>
               <span style={{ color: "rgba(255,243,230,.9)" }}>
                 {viewersLastHour} raising it
               </span>
             </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <span style={styles.pill}>{FORMS[form].label}</span>
+            <div className="clau-pill-row" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <span style={styles.pill} className="clau-pill-form">{FORMS[form].label}</span>
               <span style={styles.pill}>{serverStage ?? clau.stage}</span>
               <span style={styles.pill}>
                 day {Math.floor((serverAgeHours ?? clau.age) / 24) + 1}
+              </span>
+              <span
+                key={clau.sessionScore}
+                style={{
+                  ...styles.pill,
+                  fontFamily: "'JetBrains Mono',monospace",
+                  color: "#ffd93b",
+                  border: "1px solid rgba(255,217,59,.25)",
+                  background: "rgba(255,217,59,.07)",
+                  letterSpacing: ".06em",
+                  animation: clau.sessionScore > 0 ? "clau-slidein .18s ease-out" : undefined,
+                }}
+              >
+                SCORE · {String(clau.sessionScore).padStart(4, "0")}
               </span>
               <button
                 onClick={toggleMute}
@@ -2096,7 +2558,7 @@ function Inner() {
         </div>
 
         <div style={styles.stage}>
-          <div style={styles.lcd}>
+          <div ref={lcdRef} style={styles.lcd}>
             <div style={styles.scan} />
             <div style={styles.scanGlow} />
             <div
@@ -2111,7 +2573,7 @@ function Inner() {
                 opacity: 0.7,
               }}
             >
-              CLAU · v0.4
+              GLOBLET · v0.4
             </div>
             <div
               style={{
@@ -2210,7 +2672,7 @@ function Inner() {
               />
             )}
 
-            <VitalsHUD stats={clau.stats} />
+            <VitalsHUD stats={clau.stats} rewardTicks={clau.rewardTicks} deltaFlash={deltaFlash} />
           </div>
         </div>
 
@@ -2219,6 +2681,7 @@ function Inner() {
           {quickCmds.map((c) => (
             <button
               key={c}
+              title={quickCmdTitles[c]}
               style={styles.tagPill}
               onMouseEnter={(e) => {
                 e.currentTarget.style.background = "rgba(232,117,59,.15)";
@@ -2232,7 +2695,7 @@ function Inner() {
               }}
               onClick={() => run(c)}
             >
-              {c}
+              {c.slice(1)}
             </button>
           ))}
         </div>
@@ -2243,6 +2706,18 @@ function Inner() {
           <span>public chat</span>
           <span>
             {viewersLastHour} raising · {totalInteractions} interactions
+          </span>
+        </div>
+        <div
+          style={{
+            padding: "8px 14px",
+            borderBottom: "1px solid rgba(255,243,230,.08)",
+            background: "rgba(232,117,59,.06)",
+          }}
+        >
+          <span style={{ fontSize: 11.5, color: "rgba(255,243,230,.6)", lineHeight: 1.5 }}>
+            One creature. The whole internet raises it.{" "}
+            <span style={{ color: "rgba(232,117,59,.9)" }}>Say something — it remembers you.</span>
           </span>
         </div>
         <div
@@ -2264,12 +2739,12 @@ function Inner() {
               color: "rgba(255,243,230,.55)",
             }}
           >
-            call me
+            your name
           </span>
           <input
             value={visitorName}
             onChange={(e) => setVisitorName(e.target.value)}
-            placeholder="(optional — credits your teachings)"
+            placeholder="optional — globlet will remember you by it"
             maxLength={40}
             style={{
               flex: 1,
@@ -2290,7 +2765,7 @@ function Inner() {
           ))}
           {isThinking && <TypingDots />}
         </div>
-        <div style={styles.chatInputRow}>
+        <div style={{ ...styles.chatInputRow, position: "relative" }}>
           <input
             ref={chatInputRef}
             style={{
@@ -2300,34 +2775,170 @@ function Inner() {
             }}
             placeholder={isThinking ? "clau is thinking…" : "say something… or type /help"}
             value={input}
-            disabled={isThinking}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !isThinking) {
+                // G2 Ripple Stamp on Enter key too
+                playSound("sendTick");
+                const btn = sendBtnRef.current;
+                if (btn) {
+                  btn.classList.add("clau-send-squish");
+                  setTimeout(() => btn.classList.remove("clau-send-squish"), 130);
+                }
+                const lcd = lcdRef.current;
+                if (lcd) {
+                  lcd.classList.remove("clau-bezel-flash-amber");
+                  void lcd.offsetWidth;
+                  lcd.classList.add("clau-bezel-flash-amber");
+                  setTimeout(() => lcd.classList.remove("clau-bezel-flash-amber"), 520);
+                }
                 const v = input;
                 setInput("");
                 void run(v);
               }
             }}
           />
-          <button
-            style={{
-              ...styles.sendBtn,
-              opacity: isThinking ? 0.5 : 1,
-              cursor: isThinking ? "wait" : "pointer",
-            }}
-            disabled={isThinking}
-            onClick={() => {
-              if (isThinking) return;
-              const v = input;
-              setInput("");
-              void run(v);
-            }}
-          >
-            {isThinking ? "…" : "send"}
-          </button>
+          <div style={{ position: "relative" }}>
+            {xpFloat && (
+              <div
+                key={xpFloat.id}
+                style={{
+                  position: "absolute",
+                  bottom: "100%",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  pointerEvents: "none",
+                  fontFamily: "'JetBrains Mono',monospace",
+                  fontSize: xpFloat.crit ? 15 : 11,
+                  fontWeight: 700,
+                  color: xpFloat.crit ? "#ffb54a" : "#ffd93b",
+                  textShadow: xpFloat.crit
+                    ? "0 0 6px rgba(255, 181, 74, .55)"
+                    : undefined,
+                  letterSpacing: xpFloat.crit ? ".08em" : ".04em",
+                  animation: xpFloat.crit
+                    ? "clau-float .9s ease-out forwards"
+                    : "clau-float .65s ease-out forwards",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {xpFloat.crit ? `CRIT +${xpFloat.amount}` : `+${xpFloat.amount}`}
+              </div>
+            )}
+            <button
+              ref={sendBtnRef}
+              style={{
+                ...styles.sendBtn,
+                opacity: isThinking ? 0.5 : 1,
+                cursor: isThinking ? "wait" : "pointer",
+              }}
+              disabled={isThinking}
+              onClick={() => {
+                if (isThinking) return;
+                // G2 Ripple Stamp — pure DOM class toggles, no React state
+                playSound("sendTick");
+                const btn = sendBtnRef.current;
+                if (btn) {
+                  btn.classList.add("clau-send-squish");
+                  setTimeout(() => btn.classList.remove("clau-send-squish"), 130);
+                }
+                const lcd = lcdRef.current;
+                if (lcd) {
+                  lcd.classList.remove("clau-bezel-flash-amber");
+                  void lcd.offsetWidth; // force reflow to retrigger animation
+                  lcd.classList.add("clau-bezel-flash-amber");
+                  setTimeout(() => lcd.classList.remove("clau-bezel-flash-amber"), 520);
+                }
+                const v = input;
+                setInput("");
+                void run(v);
+              }}
+            >
+              {isThinking ? "…" : "send"}
+            </button>
+          </div>
         </div>
       </div>
+
+      {showTour && (
+        <div
+          ref={tourCardRef}
+          className={`clau-tour-card${tourExiting ? " clau-tour-card-exit" : ""}`}
+          style={{
+            position: "fixed",
+            ...(isMobile
+              ? { bottom: 70, left: 0, right: 0, width: "100%", borderRadius: "12px 12px 0 0" }
+              : { top: 52, right: 12, width: 272, borderRadius: 6 }),
+            zIndex: 200,
+            background: "linear-gradient(180deg, rgba(28,26,24,.97), rgba(40,30,22,.97))",
+            border: "1px solid rgba(232,117,59,.3)",
+            boxShadow: "0 0 0 1px rgba(232,117,59,.12) inset, 0 8px 32px rgba(0,0,0,.6)",
+            overflow: "hidden",
+            animation: "clau-slidein .3s ease-out",
+          }}
+        >
+          {/* Header */}
+          <div style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            padding: "8px 12px",
+            borderBottom: "1px dashed rgba(232,117,59,.3)",
+          }}>
+            <span style={{
+              fontFamily: "'JetBrains Mono',monospace",
+              fontSize: 10,
+              letterSpacing: ".18em",
+              textTransform: "uppercase",
+              color: CLAU.orange,
+            }}>
+              ┌─ new here? ─┐{demoMode && <span style={{ marginLeft: 8, opacity: 0.7 }}>[ demo ]</span>}
+            </span>
+            <button
+              onClick={dismissTour}
+              style={{
+                background: "none",
+                border: "none",
+                color: "rgba(255,243,230,.45)",
+                fontFamily: "'JetBrains Mono',monospace",
+                fontSize: 11,
+                cursor: "pointer",
+                padding: "0 2px",
+                lineHeight: 1,
+              }}
+            >[ x ]</button>
+          </div>
+          {/* Body */}
+          <div style={{ padding: "14px 16px 8px", display: "flex", flexDirection: "column", gap: 10 }}>
+            {[
+              { glyph: "◆", bold: "ONE creature.", rest: " Everyone on the internet raises the same one. There's only one." },
+              { glyph: "★", bold: "it remembers you.", rest: " by name. across days. say something it'll keep." },
+              { glyph: "✦", bold: "it grows.", rest: " baby → teen → adult. it dreams when it sleeps. you can read the dreams." },
+            ].map(({ glyph, bold, rest }) => (
+              <div key={glyph} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                <span style={{ color: CLAU.orange, fontFamily: "'VT323',monospace", fontSize: 18, lineHeight: 1, flexShrink: 0 }}>{glyph}</span>
+                <span style={{ fontFamily: "'VT323',monospace", fontSize: 17, color: CLAU.paper, lineHeight: 1.25 }}>
+                  <span style={{ color: CLAU.orange }}>{bold}</span>{rest}
+                </span>
+              </div>
+            ))}
+          </div>
+          {/* Footer */}
+          <div style={{ padding: "6px 16px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ fontFamily: "'VT323',monospace", fontSize: 15, color: "rgba(255,243,230,.55)" }}>
+              try: type below, or tap [ feed ]
+            </span>
+            {!demoMode && (
+              <span
+                style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 9, color: "rgba(255,243,230,.3)", letterSpacing: ".12em", cursor: "pointer" }}
+                onClick={dismissTour}
+              >
+                [ press any key to dismiss ]
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {tweaksOpen && (
         <TweaksPanel

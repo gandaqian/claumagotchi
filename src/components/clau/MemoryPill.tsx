@@ -8,9 +8,11 @@ import { CLAU } from "./data";
 export function MemoryPill({
   memories,
   source,
+  attributions,
 }: {
   memories: string[];
   source?: "cache" | "keyword" | "both";
+  attributions?: string[];
 }) {
   if (!memories.length) return null;
   const wrap: CSSProperties = {
@@ -52,14 +54,32 @@ export function MemoryPill({
     alignSelf: "center",
     marginLeft: 2,
   };
+  const attribution: CSSProperties = {
+    fontSize: 9,
+    color: "rgba(255,217,179,.38)",
+    fontFamily: "'JetBrains Mono',monospace",
+    fontStyle: "italic",
+    marginTop: 1,
+    paddingLeft: 2,
+    width: "100%",
+  };
   return (
     <div style={wrap} aria-label="clau recalled these memories">
       <span style={label}>🧠 remembered</span>
-      {memories.slice(0, 2).map((m, i) => (
-        <span key={i} style={chip} title={m}>
-          {m.length > 56 ? `${m.slice(0, 56)}…` : m}
-        </span>
-      ))}
+      {memories.slice(0, 2).map((m, i) => {
+        const who = (attributions?.[i] ?? "").trim();
+        const showWho = who && who.toLowerCase() !== "anonymous";
+        return (
+          <div key={i} style={{ display: "flex", flexDirection: "column" }}>
+            <span style={chip} title={m}>
+              {m.length > 56 ? `${m.slice(0, 56)}…` : m}
+            </span>
+            {showWho && (
+              <span style={attribution}>— taught by {who}</span>
+            )}
+          </div>
+        );
+      })}
       {source && <span style={sourceTag}>· {source}</span>}
     </div>
   );
