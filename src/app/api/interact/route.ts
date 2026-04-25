@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import {
   getCreature,
+  getRecentStatShift,
+  getVisitorContext,
   insertInteraction,
   updateCreature,
 } from "@/lib/db";
@@ -9,6 +11,7 @@ import {
   buildInteractionSystemPrompt,
   buildInteractionUserPrompt,
   buildMemoriesBlock,
+  buildVisitorContextBlock,
   buildWakeBiasLine,
 } from "@/lib/prompts";
 import {
@@ -20,7 +23,7 @@ import {
 import { callLLM, callLLMStream } from "@/lib/llm";
 import { reflectInternal } from "@/lib/reflect";
 import {
-  countInteractionsSinceLastDream,
+  countInteractionsSinceBurstEvent,
   getRecentDreams,
   minutesSinceLastDream,
 } from "@/lib/db";
@@ -32,6 +35,7 @@ import {
   dedupeMemories,
   listMemoriesKeyword,
   retainInteraction,
+  sanitizeAttribution,
   type RecalledMemory,
 } from "@/lib/memory";
 import {
@@ -395,6 +399,14 @@ function parsePayload(raw: string): CreatureResponsePayload | null {
       const v = deltas[k];
       return typeof v === "number" && Number.isFinite(v) ? v : 0;
     };
+    // Higher-Order Thought channel. Strict-trim, length-cap, drop empty.
+    // Server-side enforcement of "lowercase + no trailing punctuation" is
+    // intentionally light — readability over rigidity.
+    const noticingRaw =
+      typeof p.noticing === "string" && p.noticing.trim().length > 0
+        ? p.noticing.trim().slice(0, 120)
+        : null;
+    const noticing = noticingRaw && noticingRaw.length > 1 ? noticingRaw : null;
     return {
       response: cleanedResponse,
       mood,
@@ -408,6 +420,7 @@ function parsePayload(raw: string): CreatureResponsePayload | null {
         affectionate: num("affectionate"),
       },
       reaction: parseReaction(p.reaction),
+      noticing,
     };
   } catch {
     return null;
@@ -431,13 +444,13 @@ function applyActionStats(c: Creature, action: ActionType): Partial<Creature> {
   const clamp = (n: number) => Math.max(0, Math.min(100, n));
   switch (action) {
     case "feed":
-      return { hunger: clamp(c.hunger + 20) };
+      return { hunger: clamp(c.hunger + 20), energy: clamp(c.energy + 3) };
     case "play":
       return { happiness: clamp(c.happiness + 10), energy: clamp(c.energy - 5) };
     case "poke":
       return { happiness: clamp(c.happiness - 2) };
     case "pet":
-      return { happiness: clamp(c.happiness + 6) };
+      return { happiness: clamp(c.happiness + 6), energy: clamp(c.energy + 5) };
     case "clean":
       return { happiness: clamp(c.happiness + 4) };
     case "walk":
@@ -543,9 +556,20 @@ export async function POST(req: NextRequest) {
         const snapshot = getCreature();
         const mood_before: Mood = snapshot.mood;
 
+        // Theory-of-mind: pure SQL, ~5ms. Returns null for anonymous or
+        // first-time visitors. The block lives in the uncached system slot
+        // alongside memories — keeps the SOUL prefix cache stable.
+        const visitorCtx = getVisitorContext(visitor_name);
+
         // Tell the client we've got the request + the id so it can attach
-        // the interaction_id to its ghost bubble immediately.
-        send("meta", { interaction_id });
+        // the interaction_id to its ghost bubble immediately. Also ship the
+        // visitor sense so the UI can optionally render a "👋 returning" pill.
+        send("meta", {
+          interaction_id,
+          visitor_returning: !!visitorCtx?.is_returning,
+          visitor_turns_total: visitorCtx?.turns_total ?? 0,
+          visitor_minutes_since_last: visitorCtx?.minutes_since_last ?? null,
+        });
 
         let payload: CreatureResponsePayload | null = null;
         const wasBlocked = action === "talk" && isBlocked(message ?? null);
@@ -578,6 +602,12 @@ export async function POST(req: NextRequest) {
           const keywordHits = await keywordPromise;
           const merged = dedupeMemories([keywordHits, cachedMemories], MEMORY_CAP);
           const memoryTexts = merged.map((m) => m.text);
+          // Parallel to memoryTexts; sanitizeAttribution returns "" for
+          // dev-test handles, anonymous, and the pre-rebrand "clau" self-ref
+          // so those never leak into the public "— taught by X" credit.
+          const memoryAttributions = merged.map((m) =>
+            sanitizeAttribution(m.visitorName),
+          );
           if (memoryTexts.length > 0) {
             const source =
               keywordHits.length > 0 && cachedMemories.length > 0
@@ -588,11 +618,21 @@ export async function POST(req: NextRequest) {
             console.log(
               `[memory:recall] injected ${memoryTexts.length} memories (source=${source})`,
             );
-            send("memory", { memories: memoryTexts, source });
+            send("memory", { memories: memoryTexts, attributions: memoryAttributions, source });
           }
 
-          const system = buildInteractionSystemPrompt(snapshot);
-          const systemVariable = buildMemoriesBlock(memoryTexts) || undefined; // "" → undefined so no empty block is emitted
+          // Salience anchor: most recent mood crossing in the last 90 minutes.
+          // Pure SQL (~5ms). Lets the creature attribute its current feeling
+          // to a concrete recent cause instead of a vague vibe.
+          const recentShift = getRecentStatShift();
+          const system = buildInteractionSystemPrompt(snapshot, recentShift);
+          // Uncached system slot — combines theory-of-mind (visitor sense)
+          // with semantic memory recall. Kept out of the cached SOUL prefix
+          // because both vary per-visitor / per-turn.
+          const visitorBlock = buildVisitorContextBlock(visitor_name, visitorCtx);
+          const memoriesBlock = buildMemoriesBlock(memoryTexts);
+          const systemVariable =
+            [visitorBlock, memoriesBlock].filter(Boolean).join("\n\n") || undefined;
           let user = buildInteractionUserPrompt(
             action,
             message ?? null,
@@ -669,6 +709,7 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        const usedFallback = !payload;
         if (!payload) payload = FALLBACK_PAYLOAD;
 
         // Short write: re-read fresh, apply commutative deltas + action
@@ -737,12 +778,22 @@ export async function POST(req: NextRequest) {
           invalidateSessionCache(visitorKey);
           warmSessionCache(visitorKey, recallQuery);
         }
+        // B1 Crit Reply — server-side 25% roll on talk actions only.
+        // Skip on blocked inputs, slash actions, and fallback payloads.
+        const crit =
+          action === "talk" &&
+          !wasBlocked &&
+          !usedFallback &&
+          Math.random() < 0.25;
+
         publish({
           type: "interaction",
           interaction: persistedInteraction,
           reaction: payload.reaction ?? null,
           mood_shift: payload.mood_shift,
           mood: finalMood as AmbientMood,
+          crit,
+          noticing: payload.noticing ?? null,
         });
 
         if (shouldReflect(total_interactions)) {
@@ -751,7 +802,7 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        const sinceDream = countInteractionsSinceLastDream();
+        const sinceDream = countInteractionsSinceBurstEvent();
         const minutesIdle =
           (Date.now() - new Date(fresh.last_interaction_at).getTime()) /
           60_000;
@@ -769,6 +820,11 @@ export async function POST(req: NextRequest) {
         // Final frame — client replaces its streamed ghost bubble's text
         // with `payload.response` (authoritative) and applies creature state
         // + reaction channels.
+        const stat_deltas = {
+          hunger: nextCreature.hunger - fresh.hunger,
+          energy: nextCreature.energy - fresh.energy,
+          happiness: nextCreature.happiness - fresh.happiness,
+        };
         send("done", {
           response: payload.response,
           mood_shift: payload.mood_shift,
@@ -776,6 +832,9 @@ export async function POST(req: NextRequest) {
           reaction: payload.reaction ?? null,
           interaction_id,
           creature: nextCreature,
+          stat_deltas,
+          crit,
+          noticing: payload.noticing ?? null,
         });
       } catch (err) {
         console.error("[interact] stream handler threw:", err);
