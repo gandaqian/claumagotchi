@@ -98,8 +98,8 @@ export async function retainInteraction(i: Interaction): Promise<void> {
 export async function retainDream(d: Dream): Promise<void> {
   const client = getClient();
   if (!client) return;
-  if (d.phase !== "rem") {
-    console.log(`[memory:retain-dream] skipping non-REM dream (phase=${d.phase})`);
+  if (d.phase !== "rem" && d.phase !== "daydream") {
+    console.log(`[memory:retain-dream] skipping consolidation row (phase=${d.phase})`);
     return;
   }
   try {
@@ -213,21 +213,138 @@ function pickKeyword(q: string): string {
   return candidates[0];
 }
 
-// Dedupe a merged list of memories by interactionId (falling back to text).
-// Preserves first-seen order so "keyword first, then cache" keeps the
-// keyword hit on top when both channels surfaced it.
+// Scrub leaked chatbot/AI self-references from recalled memory text before
+// it's shown to the visitor or fed back into the prompt. The creature must
+// never read "the AI" about itself on the page — that's the exact chatbot
+// smell CLAUDE.md forbids. Belt-and-suspenders on top of instructing the
+// summary generator; Hindsight-side bank may already be poisoned with old
+// strings so we scrub at read time too.
+//
+// Rebrand note: the project used to be "Clau/Claumagotchi"; summaries from
+// before the rebrand still say "Clau" literally. Replacements target
+// "Globlet" now, and a final pass rewrites residual "Clau" → "Globlet" so
+// pre-rebrand bank entries don't leak the old brand through the memory pill.
+const AI_SPEAK_PATTERNS: [RegExp, string][] = [
+  [/\bClau agent\b/g, "Globlet"],
+  [/\bthe AI agent\b/g, "Globlet"],
+  [/\bthe AI\b/g, "Globlet"],
+  [/\bAI agent\b/g, "Globlet"],
+  [/\bthe agent\b/g, "Globlet"],
+  [/\bthe assistant\b/g, "Globlet"],
+  [/\bthe language model\b/g, "Globlet"],
+  [/\bthe model\b/g, "Globlet"],
+];
+// Literal "Clau" → "Globlet" with case preservation. Uppercase initial
+// ("Clau") becomes "Globlet"; lowercase ("clau") becomes "globlet".
+function replaceClau(text: string): string {
+  return text.replace(/\bclau\b/gi, (m) =>
+    m[0] === m[0].toUpperCase() ? "Globlet" : "globlet",
+  );
+}
+export function sanitizeMemoryText(text: string): string {
+  let out = text;
+  for (const [re, sub] of AI_SPEAK_PATTERNS) out = out.replace(re, sub);
+  out = replaceClau(out);
+  // Strip parenthetical "(AI)" / "(the AI)" annotations some summary models
+  // append next to the creature's name, e.g. "Globlet (AI) experiences …".
+  out = out.replace(/\s*\((?:the\s+)?AI\)/gi, "");
+  return out;
+}
+
+// Dev/test visitor names that should never surface in the public memory pill.
+// Matches robot-looking names like "probe3", "probe_friendly", "timing_probe_1",
+// "attribution_probe", "test_user", or anything starting with "Probe" + digits.
+// Intentionally conservative — plain "tester" and "reviewer" are real names
+// in the creature's SOUL memory-trail and must not be filtered.
+const DEV_VISITOR_PATTERNS: RegExp[] = [
+  /\bprobe[_\d]/i,
+  /\bprobe\d+\b/i,
+  /\btiming_probe/i,
+  /\battribution_probe/i,
+  /\btest_user/i,
+  /\bverify_[a-z_]+/i,
+];
+export function isDevTestMemory(text: string): boolean {
+  return DEV_VISITOR_PATTERNS.some((re) => re.test(text));
+}
+
+// Sanitize a visitor_name before surfacing it as a public "— taught by X"
+// credit in the memory pill. Returns "" (meaning: don't display attribution)
+// for dev-test handles, anonymous placeholders, and the pre-rebrand "clau"
+// self-reference. The memory *text* already flows through sanitizeMemoryText;
+// attribution is a separate channel and needs its own scrub.
+export function sanitizeAttribution(name: string | undefined | null): string {
+  if (!name) return "";
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase() === "anonymous") return "";
+  if (trimmed.toLowerCase() === "clau") return "";
+  if (DEV_VISITOR_PATTERNS.some((re) => re.test(trimmed))) return "";
+  return trimmed;
+}
+
+// Jaccard similarity on content-bearing tokens. Cheap, order-insensitive —
+// good enough to catch "Marco taught Clau the word 'defenestrate'" vs.
+// "Marco taught the AI the word 'defenestrate'", which share every content
+// token and shouldn't both surface as separate memories.
+function contentTokens(s: string): Set<string> {
+  return new Set(
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4),
+  );
+}
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersect = 0;
+  for (const t of a) if (b.has(t)) intersect++;
+  return intersect / (a.size + b.size - intersect);
+}
+const DUPLICATE_SIMILARITY_THRESHOLD = 0.4;
+// Any two memories that share a long rare token (like "defenestrate") almost
+// certainly describe the same event — even when the verbs diverge enough to
+// tank the Jaccard score. Treat a single shared 10+-char token as a
+// duplicate hit regardless of overall overlap.
+const RARE_TOKEN_LENGTH = 10;
+function shareRareToken(a: Set<string>, b: Set<string>): boolean {
+  for (const t of a) if (t.length >= RARE_TOKEN_LENGTH && b.has(t)) return true;
+  return false;
+}
+
+// Dedupe a merged list of memories by interactionId, then by content
+// similarity (Jaccard ≥ 0.6). Preserves first-seen order so "keyword first,
+// then cache" keeps the keyword hit on top when both channels surfaced it.
 export function dedupeMemories(
   lists: RecalledMemory[][],
   cap = 3,
 ): RecalledMemory[] {
   const seen = new Set<string>();
+  const keptTokens: Set<string>[] = [];
   const out: RecalledMemory[] = [];
   for (const list of lists) {
     for (const m of list) {
       const key = m.interactionId ?? m.text.slice(0, 120);
       if (seen.has(key)) continue;
+      const sanitized = sanitizeMemoryText(m.text);
+      // Drop memories referencing dev-test visitor names (probe*, tester,
+      // reviewer, etc.) — they're lab artifacts and must not surface in the
+      // public memory pill or be fed back into the LLM prompt.
+      if (isDevTestMemory(sanitized)) {
+        seen.add(key);
+        continue;
+      }
+      const toks = contentTokens(sanitized);
+      const isDup = keptTokens.some(
+        (k) =>
+          jaccard(k, toks) >= DUPLICATE_SIMILARITY_THRESHOLD ||
+          shareRareToken(k, toks),
+      );
+      if (isDup) continue;
       seen.add(key);
-      out.push(m);
+      keptTokens.push(toks);
+      out.push({ ...m, text: sanitized });
       if (out.length >= cap) return out;
     }
   }
@@ -244,7 +361,7 @@ export function formatRecalledEchoes(items: RecalledMemory[]): string {
     if (!b.createdAt) return -1;
     return a.createdAt.localeCompare(b.createdAt);
   });
-  return sorted.map((m, idx) => `${idx + 1}. ${m.text}`).join("\n");
+  return sorted.map((m, idx) => `${idx + 1}. ${sanitizeMemoryText(m.text)}`).join("\n");
 }
 
 function mapResult(r: RecallResult): RecalledMemory {
