@@ -87,14 +87,9 @@ export function setMuted(val: boolean) {
   }
 }
 
-export function speakText(text: string) {
-  if (_muted || typeof window === "undefined") return;
-  const synth = window.speechSynthesis;
-  if (!synth) return;
-  synth.cancel();
-  const utt = new SpeechSynthesisUtterance(text);
-  synth.speak(utt);
-}
+// Voice/TTS lives in src/lib/voice.ts (Kokoro sidecar + Web Speech fallback).
+// `setMuted` above still cancels speechSynthesis as a defensive measure for
+// the fallback path; voice.ts cancels its own audio element on mute.
 
 export function loadMutedPref(): boolean {
   try {

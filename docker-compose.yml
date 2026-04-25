@@ -1,0 +1,21 @@
+services:
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: globlet-kokoro
+    ports:
+      - "8880:8880"
+    environment:
+      OMP_NUM_THREADS: "3"
+      TORCH_NUM_THREADS: "3"
+      ENABLE_WEB_PLAYER: "false"
+      ADVANCED_TEXT_NORMALIZATION: "false"
+      GAP_TRIM_MS: "1"
+      DYNAMIC_GAP_TRIM_PADDING_MS: "50"
+      CORS_ENABLED: "true"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8880/v1/models || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
