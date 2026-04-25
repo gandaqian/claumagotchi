@@ -1,6 +1,6 @@
 # Personality Architecture — Research Brief
 
-**Globlet** · April 2026 · Built on MiniMax via OpenAI-compatible SDK
+**Globlet** · April 2026 · Built with Anthropic Claude
 
 ---
 
@@ -36,7 +36,7 @@ The current architecture has three layers of protection: (1) the `moderation.ts`
 
 ### Reflection Cadence
 
-Every 30 interactions is interaction-count-based (`shouldReflect` in `creature.ts` returns `totalInteractions % 30 === 0`). At low traffic (10 visitors/day) that is every 3 days — too slow, the creature doesn't feel like it's growing. At high traffic (1000 visitors/day) that is every 43 minutes — fast enough that the flagship `MiniMax-M2.7` model will be called frequently at non-trivial cost.
+Every 30 interactions is interaction-count-based (`shouldReflect` in `creature.ts` returns `totalInteractions % 30 === 0`). At low traffic (10 visitors/day) that is every 3 days — too slow, the creature doesn't feel like it's growing. At high traffic (1000 visitors/day) that is every 43 minutes — fast enough that the flagship `claude-sonnet-4-6` model will be called frequently at non-trivial cost.
 
 A **hybrid trigger** is better: reflect every 30 interactions OR every 6 hours since last reflection, whichever comes first. This gives the creature a minimum cadence of evolution even during quiet periods, without burning API budget during traffic spikes. The 6-hour anchor also lets the creature process what it "dreamed about" — a natural integration point for the Phase 3 dream system mentioned in the spec.
 
@@ -64,7 +64,7 @@ Tradeoffs: powerful for simulating *societies* of agents; substantially over-eng
 
 ### Dual-Process System 1/2
 
-Fast cheap model for reflexive response (System 1), slow flagship model for deep introspection (System 2). The MiniMax two-tier setup (`MiniMax-M2.7-highspeed` for interactions, `MiniMax-M2.7` for reflection) is already this architecture. Kahneman's framing maps cleanly: the creature's per-interaction replies are fast, associative, driven by the pinned SOUL; reflections are deliberate, coherent, integrative.
+Fast cheap model for reflexive response (System 1), slow flagship model for deep introspection (System 2). The Anthropic two-tier setup (`claude-haiku-4-5` for interactions, `claude-sonnet-4-6` for reflection) is already this architecture. Kahneman's framing maps cleanly: the creature's per-interaction replies are fast, associative, driven by the pinned SOUL; reflections are deliberate, coherent, integrative.
 
 Tradeoff: already implemented. The risk is that System 2 (reflection) runs too rarely to feel timely — addressed by the hybrid cadence recommendation above.
 
