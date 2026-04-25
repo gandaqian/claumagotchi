@@ -6,23 +6,41 @@ import gsap from "gsap";
 const STAGE_LABEL: Record<string, string> = {
   teen: "TEEN",
   adult: "ADULT",
+  child: "CHILD",
 };
 const STAGE_MSG: Record<string, string> = {
   teen: "growing up...",
   adult: "fully grown!",
+  child: "stretching...",
 };
 
+// Chapter / name come from a server-authored memoir written by Opus 4.7
+// at the stage transition. They arrive over the SSE `memoir` event a few
+// seconds after the local ceremony fires; ClauApp passes them in via props
+// so the panel reveals once Opus has spoken. When absent (e.g. mock mode
+// failure, network blip), the ceremony falls back to the original silent
+// flash + label.
 export function EvolutionCeremony({
   stage,
+  chapter,
+  givenName,
   onDone,
 }: {
   stage: string;
+  chapter?: string | null;
+  givenName?: string | null;
   onDone: () => void;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const flashRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const sparksRef = useRef<HTMLDivElement>(null);
+  const chapterRef = useRef<HTMLDivElement>(null);
+
+  // GSAP timeline runs once per ceremony. The chapter prop may flip from
+  // null → string mid-flight when the SSE memoir event lands; React re-
+  // renders the chapter panel's DOM independently while the GSAP-controlled
+  // overlay/sparks/label keep playing.
 
   useEffect(() => {
     const tl = gsap.timeline({ onComplete: onDone });
@@ -78,8 +96,21 @@ export function EvolutionCeremony({
       );
     }
 
-    // Hold, then fade out
-    tl.to(overlayRef.current, { opacity: 0, duration: 0.4, delay: 1.4 });
+    // Memoir reveal — slides in once GSAP has settled. Hold longer when a
+    // chapter is present so visitors can actually read it. The chapter text
+    // comes through propsRef so a late-arriving SSE memoir event populates
+    // it without restarting the timeline.
+    tl.fromTo(
+      chapterRef.current,
+      { opacity: 0, y: 18 },
+      { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" },
+      "-=0.1",
+    );
+
+    // Hold longer when there's any chance Opus will deliver a chapter mid-
+    // ceremony. The chapter prop may still be null at mount; we wait the
+    // longer hold by default so a 3-5s Opus call has time to land.
+    tl.to(overlayRef.current, { opacity: 0, duration: 0.5, delay: 8.5 });
 
     return () => {
       tl.kill();
@@ -145,6 +176,57 @@ export function EvolutionCeremony({
         >
           {STAGE_MSG[stage] ?? "evolved!"}
         </div>
+      </div>
+
+      {/* Memoir reveal — server-authored chapter from Opus 4.7. Pointer
+          events stay disabled (parent overlay) so it can't capture taps. */}
+      <div
+        ref={chapterRef}
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: 28,
+          transform: "translateX(-50%)",
+          width: "min(440px, calc(100% - 24px))",
+          maxHeight: 220,
+          overflow: "auto",
+          opacity: 0,
+          background: "rgba(15,12,8,0.78)",
+          border: "1px solid rgba(255,217,184,0.25)",
+          borderRadius: 6,
+          padding: "12px 16px",
+          color: "#FFD9B8",
+          fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+          fontSize: 12,
+          lineHeight: 1.55,
+          backdropFilter: "blur(4px)",
+          zIndex: 3,
+          pointerEvents: "none",
+        }}
+        aria-hidden={!chapter}
+      >
+        {chapter ? (
+          <>
+            {givenName && (
+              <div
+                style={{
+                  fontFamily: "'VT323', monospace",
+                  fontSize: 22,
+                  color: "#ffd93b",
+                  letterSpacing: ".08em",
+                  marginBottom: 6,
+                }}
+              >
+                i am called {givenName}
+              </div>
+            )}
+            <div style={{ whiteSpace: "pre-wrap" }}>{chapter}</div>
+          </>
+        ) : (
+          <div style={{ opacity: 0.6, fontStyle: "italic" }}>
+            ...the deeper memory has not finished forming yet.
+          </div>
+        )}
       </div>
 
       {/* Spark particles */}
