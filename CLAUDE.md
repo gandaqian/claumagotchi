@@ -101,13 +101,18 @@ Keep both in sync when tuning thresholds. The evolution ceremony fires from the 
 ANTHROPIC_API_KEY=...                    # required for real responses
 ANTHROPIC_FAST_MODEL=claude-haiku-4-5   # optional override (interact)
 ANTHROPIC_REFLECT_MODEL=claude-haiku-4-5  # optional override (reflection — bump to claude-sonnet-4-6)
+ANTHROPIC_DEEP_MODEL=claude-opus-4-7    # optional override (soul-diff + memoir — Opus is default)
+ADMIN_SECRET=...                        # required for POST /api/reflect (generate: openssl rand -hex 32)
 
-# Kokoro TTS sidecar (optional — falls back to Web Speech API when unset/unreachable)
-KOKORO_BASE_URL=http://localhost:8880
-KOKORO_VOICE=af_aoede                   # voice ID — see Kokoro voicepacks
-KOKORO_SPEED=1.0                        # 1.0 = natural; >1 lifts pitch + cadence
-KOKORO_MODEL=kokoro                     # model name passed to /v1/audio/speech
-KOKORO_FORMAT=mp3                       # response format (mp3 | wav | pcm)
+# Kokoro TTS sidecar (optional — Web Speech API is primary; Kokoro is secondary fallback)
+KOKORO_BASE_URL=http://localhost:8880           # server-side proxy path
+NEXT_PUBLIC_KOKORO_DIRECT_URL=http://localhost:8880  # direct browser → Kokoro path
+KOKORO_VOICE=am_puck                    # voice ID — see Kokoro voicepacks
+NEXT_PUBLIC_KOKORO_VOICE=am_puck
+KOKORO_SPEED=1.0
+NEXT_PUBLIC_KOKORO_SPEED=1.0
+KOKORO_FORMAT=wav                       # wav skips MP3 encoding (~20-30% faster)
+NEXT_PUBLIC_KOKORO_FORMAT=wav
 
 # Hindsight semantic memory (optional — no-op stubs when unset)
 HINDSIGHT_BASE_URL=http://localhost:8888
@@ -122,7 +127,8 @@ Without `ANTHROPIC_API_KEY` the creature falls back to mock responses (`src/lib/
 ## Model IDs
 - Fast interactions: `claude-haiku-4-5` (default — cheap, fast, 200K context)
 - Reflection (~every 30 interactions): `claude-haiku-4-5` (default); set `ANTHROPIC_REFLECT_MODEL=claude-sonnet-4-6` for richer SOUL rewrites
-- Prompt caching: both tiers use `cache_control: { type: "ephemeral" }` on the SOUL prefix — minimum cacheable prefix is 4096 tokens on Haiku 4.5
+- Soul-diff + memoir (off hot-path, fires after each sleep cycle / stage transition): `claude-opus-4-7` (default); override with `ANTHROPIC_DEEP_MODEL`
+- Prompt caching: fast + reflect tiers use `cache_control: { type: "ephemeral" }` on the SOUL prefix — minimum cacheable prefix is 4096 tokens on Haiku 4.5
 
 ## Sound System
 
@@ -140,20 +146,27 @@ To add a new sound: add a case to the switch in `playSound` and call `seq([freq1
 
 ## Voice System (TTS)
 
-`src/lib/voice.ts` — Kokoro TTS pipeline with Web Speech API fallback. Client-side only (`"use client"`).
+`src/lib/voice.ts` — Web Speech primary, Kokoro secondary. Client-side only (`"use client"`).
+
+**Priority (highest first):**
+1. Web Speech API — OS-native, zero latency, tiered male voice selection
+2. Direct browser → Kokoro (`NEXT_PUBLIC_KOKORO_DIRECT_URL`)
+3. `/api/tts` proxy through Next.js
 
 **Public API:**
 ```ts
-speak(text)          // synthesize via Kokoro → /api/tts?text=... → <audio>; falls back to Web Speech
-cancelSpeech()       // cancel current utterance + abort speechSynthesis
+speak(text)          // cancel queue, start speaking text (Web Speech first, Kokoro fallback)
+appendSpeak(text)    // queue text after current playback
+cancelSpeech()       // stop everything
+warmVoices()         // pre-resolve Web Speech voice on mount (handles Chrome async)
+unlockSpeech()       // silent utterance to satisfy Chrome autoplay policy
+warmKokoro()         // fire-and-forget ping to warm the Kokoro secondary path
 resetKokoroProbe()   // reset sticky "kokoro unavailable" flag
 ```
 
 **Where it fires.** Only on chat-reply done frames (`speakText(doneFrame.response)` in `ClauApp.tsx`). Ambient heartbeat beats are deliberately silent — they SSE-broadcast to every viewer, so speaking them would have all open tabs talking in unison. Voice is per-visitor: chat replies stream via SSE only to the requester.
 
-**Latency.** Bounded by Kokoro synthesis time (~1.6–2.1s for typical first sentences on Mac Docker; ~half on a Linux VPS). Kokoro doesn't actually chunk-stream despite `stream:true` — first body byte arrives at synthesis-end — so the server-side first-sentence trim (`VOICE_HARDCAP = 80` chars) in `src/app/api/tts/route.ts` is the real lever. Full reply still renders silently in the chat bubble.
-
-**Server proxy.** `src/app/api/tts/route.ts` — `GET ?text=...` or `POST {text}`. Returns 503 when sidecar unreachable (client drops to Web Speech). Rate-limited at 3s per IP (same cadence as `/api/interact`). Max 600 chars. Sidecar runs via `docker-compose.yml` (`ghcr.io/remsky/kokoro-fastapi-cpu` — ONNX runtime, ~85MB model, ~350–500MB RAM).
+**Server proxy.** `src/app/api/tts/route.ts` — `GET ?text=...` or `POST {text}`. Returns 503 when sidecar unreachable. Rate-limited at 3s per IP. Max 600 chars. Sidecar runs via `docker-compose.yml` (`ghcr.io/remsky/kokoro-fastapi-cpu` — ONNX runtime, ~85MB model, ~350–500MB RAM).
 
 ## Development Phases
 
@@ -327,6 +340,6 @@ Three project-specific subagents in `.claude/agents/`. Invoke them when the work
 
 - **Never delete `.env.local` or its keys without permission.**
 
-- **Mock mode**: without `ANTHROPIC_API_KEY`, the creature uses canned responses from `src/lib/llm.ts`. Without `HINDSIGHT_BASE_URL`, the memory system uses no-op stubs from `src/lib/memory.ts`. Without `KOKORO_BASE_URL` or when sidecar is unreachable, `voice.ts` drops to Web Speech API. All three degrade gracefully.
+- **Mock mode**: without `ANTHROPIC_API_KEY`, the creature uses canned responses from `src/lib/llm.ts`. Without `HINDSIGHT_BASE_URL`, the memory system uses no-op stubs from `src/lib/memory.ts`. Voice uses Web Speech API first regardless of Kokoro status; Kokoro is only attempted if Web Speech is unavailable. All three degrade gracefully.
 
-- **Kokoro sidecar first-boot**: the ONNX model download happens on first `docker compose up`. Subsequent starts are fast (~2–3s). The `voice.ts` probe is sticky per session — one 503 suppresses Kokoro for the rest of that browser session (`resetKokoroProbe()` to retry).
+- **Kokoro sidecar first-boot**: the ONNX model download happens on first `docker compose up`. Subsequent starts are fast (~2–3s). Kokoro is now the secondary voice path — Web Speech API runs by default with zero latency.

@@ -87,11 +87,10 @@ Not persisted on read — committed by next `updateCreature()`.
 
 ## How to test
 1. Start dev server: `npm run dev` (**localhost:3100**).
-2. In the chat, type `/stats` to print current stat values.
-3. Let the creature sit idle and watch decay in real time (tick is 3.5s).
-4. Trigger each affected action from the tweaks panel or quick commands; verify stat deltas match expected.
-5. Force-age via the tweaks panel (if available) to confirm stage thresholds fire correctly.
-6. For mood priority regressions: manually set stats via the tweaks panel and confirm the derived mood matches the priority table above.
+2. Let the creature sit idle and watch decay in real time (tick is 3.5s).
+3. Trigger each affected action from the quick command buttons; verify stat deltas match expected.
+4. Force-set stats via `localStorage["clau:tweaks"]` in DevTools console and reload to confirm mood priority derivation.
+5. To test stage thresholds, set `age` in `clau:v1` localStorage and reload.
 
 ## Handoff
 Give the agent the user's request plus the current constant values you read. After the change, report the new values in a before/after table so the user can eyeball the impact.

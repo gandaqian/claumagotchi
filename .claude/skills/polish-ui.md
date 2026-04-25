@@ -11,13 +11,12 @@ Invoke the **`ui-programmer`** agent (defined in `.claude/agents/ui-programmer.m
 - Need a new button, toggle, or quick command
 - Mobile layout is broken or cramped
 - Chat panel needs new features (timestamps, usernames, message types)
-- Tweaks panel needs more controls
 - Accessibility fixes — focus states, ARIA labels, `prefers-reduced-motion`
 - Sound toggle / mute UI
 - Typography or spacing feels off
 
 ## Files it touches
-- `src/components/clau/ClauApp.tsx` — main layout, LCD screen, chat feed, quick commands, tweaks panel, `useClau` hook
+- `src/components/clau/ClauApp.tsx` — main layout, LCD screen, chat feed, quick commands, `useClau` hook
 - `src/app/globals.css` — all `clau-*` keyframes, Tailwind layer tweaks
 - `src/components/clau/overlays.tsx` — emotion particles, action animations (for wiring into UI events)
 

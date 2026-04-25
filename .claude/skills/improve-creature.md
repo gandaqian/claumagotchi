@@ -52,7 +52,7 @@ Invoke the **`technical-artist`** agent (defined in `.claude/agents/technical-ar
 3. For precise iteration, use Chrome DevTools MCP:
    - `mcp__chrome-devtools__navigate_page` → `http://localhost:3100`
    - `mcp__chrome-devtools__take_screenshot` before/after the change
-   - `mcp__chrome-devtools__evaluate_script` to force a specific mood via the tweaks panel / localStorage
+   - `mcp__chrome-devtools__evaluate_script` to force a specific mood via localStorage (key: `clau:tweaks`)
 4. Regression check: cycle through every mood (`content`, `joyful`, `cozy`, `hungry`, `feral`, `tired`, `dissociating`, `bored`, `melancholy`, `affectionate`) — each should look distinct.
 5. Performance: run a brief Performance trace if adding >20 new animated elements.
 
