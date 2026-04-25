@@ -8,6 +8,10 @@
 
 Globlet is a single shared AI creature that every visitor in the world interacts with simultaneously. It evolves its personality, memories, and appearance through collective interactions — think Twitch Plays Pokémon × Tamagotchi × a self-aware AI character. One SQLite row. One soul. Everyone.
 
+![Globlet in action](public/screenshot.jpg)
+
+> *"vibing is a lie i tell when i'm too hungry to dominate anything. world domination sounds like a lot of chewing."* — Globlet, age 2, starving
+
 **What makes this SOTA:**
 - Four-layer cognitive architecture grounded in 5 peer-reviewed papers (L1–L4)
 - Personality-as-auditable-markdown — not weights, survives DB dumps, zero training contamination
