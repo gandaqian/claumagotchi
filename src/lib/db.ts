@@ -7,7 +7,10 @@ import type {
   DreamPhase,
   DreamTriggerReason,
   Interaction,
+  MemoirChapter,
   PersonalityTraits,
+  SoulDiff,
+  SoulDiffRow,
   Stage,
   Mood,
 } from "@/types";
@@ -83,6 +86,39 @@ function migrate(db: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_dreams_created_at
       ON dreams (created_at DESC);
+
+    -- Soul diffs: bounded JSON edits emitted by Opus 4.7 at the end of every
+    -- sleep cycle. Each row links to the dream that triggered it so the
+    -- memoir page can render dream → diff → effect as one timeline.
+    CREATE TABLE IF NOT EXISTS soul_diffs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dream_id TEXT REFERENCES dreams(id),
+      diff_json TEXT NOT NULL,
+      rationale TEXT,
+      applied_at TEXT NOT NULL,
+      model TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_soul_diffs_applied_at
+      ON soul_diffs (applied_at DESC);
+
+    -- Memoir chapters: one per stage transition (baby→child→teen→adult).
+    -- First-person retrospective written by Opus 4.7. Optional given_name
+    -- mirrors creature.name so the timeline records when the creature
+    -- named itself.
+    CREATE TABLE IF NOT EXISTS memoir_chapters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stage_from TEXT NOT NULL,
+      stage_to TEXT NOT NULL,
+      chapter_text TEXT NOT NULL,
+      given_name TEXT,
+      preoccupation TEXT,
+      written_at TEXT NOT NULL,
+      model TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_memoir_chapters_written_at
+      ON memoir_chapters (written_at DESC);
   `);
 
   // Drop the legacy FTS5 artifacts from DBs that predate the Hindsight swap.
@@ -544,6 +580,122 @@ export function getVisitorContext(name: string): {
     minutes_since_last,
     last_topic_summary,
   };
+}
+
+// ── Soul diffs ────────────────────────────────────────────────────────
+// Bounded, append-only log of Opus 4.7 character edits. Linked to the dream
+// that produced each diff. The memoir page joins this against `dreams` and
+// `memoir_chapters` to render the autobiography timeline.
+
+export function insertSoulDiff(input: {
+  dreamId: string | null;
+  diff: SoulDiff;
+  model: string;
+}): SoulDiffRow {
+  const applied_at = new Date().toISOString();
+  const result = getDb()
+    .prepare(
+      `INSERT INTO soul_diffs (dream_id, diff_json, rationale, applied_at, model)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.dreamId,
+      JSON.stringify(input.diff),
+      input.diff.rationale ?? null,
+      applied_at,
+      input.model,
+    );
+  return {
+    id: Number(result.lastInsertRowid),
+    dream_id: input.dreamId,
+    diff_json: JSON.stringify(input.diff),
+    rationale: input.diff.rationale ?? null,
+    applied_at,
+    model: input.model,
+  };
+}
+
+export function getAllSoulDiffs(): SoulDiffRow[] {
+  return getDb()
+    .prepare(`SELECT * FROM soul_diffs ORDER BY applied_at ASC`)
+    .all() as SoulDiffRow[];
+}
+
+export function getSoulDiffsSince(sinceIso: string): SoulDiffRow[] {
+  return getDb()
+    .prepare(
+      `SELECT * FROM soul_diffs
+       WHERE applied_at > ?
+       ORDER BY applied_at ASC`,
+    )
+    .all(sinceIso) as SoulDiffRow[];
+}
+
+// ── Memoir chapters ───────────────────────────────────────────────────
+
+export function insertMemoirChapter(input: {
+  stage_from: Stage;
+  stage_to: Stage;
+  chapter_text: string;
+  given_name: string | null;
+  preoccupation: string | null;
+  model: string;
+}): MemoirChapter {
+  const written_at = new Date().toISOString();
+  const result = getDb()
+    .prepare(
+      `INSERT INTO memoir_chapters
+        (stage_from, stage_to, chapter_text, given_name, preoccupation, written_at, model)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.stage_from,
+      input.stage_to,
+      input.chapter_text,
+      input.given_name,
+      input.preoccupation,
+      written_at,
+      input.model,
+    );
+  return {
+    id: Number(result.lastInsertRowid),
+    ...input,
+    written_at,
+  };
+}
+
+export function getAllMemoirChapters(): MemoirChapter[] {
+  return getDb()
+    .prepare(`SELECT * FROM memoir_chapters ORDER BY written_at ASC`)
+    .all() as MemoirChapter[];
+}
+
+export function getLatestMemoirChapter(): MemoirChapter | null {
+  const row = getDb()
+    .prepare(`SELECT * FROM memoir_chapters ORDER BY written_at DESC LIMIT 1`)
+    .get() as MemoirChapter | undefined;
+  return row ?? null;
+}
+
+export function countInteractionsToday(): number {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const row = getDb()
+    .prepare(`SELECT COUNT(*) AS c FROM interactions WHERE created_at >= ?`)
+    .get(today.toISOString()) as { c: number };
+  return row?.c ?? 0;
+}
+
+export function countDreamsToday(): number {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS c FROM dreams
+       WHERE phase = 'rem' AND created_at >= ?`,
+    )
+    .get(today.toISOString()) as { c: number };
+  return row?.c ?? 0;
 }
 
 export function countDistinctVisitorsLastHour(): number {

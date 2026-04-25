@@ -187,6 +187,48 @@ export type AmbientMood =
   | "cozy"
   | "cranky";
 
+// Bounded JSON contract emitted by Opus 4.7 at the end of a sleep cycle.
+// All fields nullable except `rationale` so a "nothing to add" sleep is a
+// valid no-op. Diffs are additive by default — only voice/self-model/mood
+// can replace existing content, and they are length-capped in applySoulDiff.
+// One weird dream cannot blow up the character.
+export interface SoulDiff {
+  memoryTrailAppend?: string | null;
+  voiceEdit?: string | null;
+  newOpinion?: string | null;
+  newCatchphrase?: string | null;
+  newFear?: string | null;
+  newJoy?: string | null;
+  selfModelEdit?: string | null;
+  moodNote?: string | null;
+  rationale: string;
+}
+
+// Persisted alongside the dream that produced it so the memoir page can
+// render the chain dream → diff → effect in one timeline view.
+export interface SoulDiffRow {
+  id: number;
+  dream_id: string | null;
+  diff_json: string;
+  rationale: string | null;
+  applied_at: string;
+  model: string;
+}
+
+// Written by Opus 4.7 at every stage transition (baby→child→teen→adult).
+// First-person retrospective + an optional self-given name + a one-line
+// preoccupation that becomes the creature's theme for the next stage.
+export interface MemoirChapter {
+  id: number;
+  stage_from: Stage;
+  stage_to: Stage;
+  chapter_text: string;
+  given_name: string | null;
+  preoccupation: string | null;
+  written_at: string;
+  model: string;
+}
+
 // One unprompted "thought" the creature has while idle. Drives a single chat
 // line plus a coordinated reaction (face/body/particles/sound) plus a mood
 // lock. Generated server-side every ~12s by the heartbeat loop and broadcast
