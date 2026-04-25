@@ -35,6 +35,7 @@ import {
 import { EvolutionCeremony } from "./EvolutionCeremony";
 import { MemoryPill } from "./MemoryPill";
 import { playSound, setMuted, isMuted, loadMutedPref } from "../../lib/sound";
+import { speak as speakText, appendSpeak as appendSpeakText, cancelSpeech, warmKokoro } from "../../lib/voice";
 import type {
   AmbientBeat,
   Creature,
@@ -1906,27 +1907,50 @@ function Inner() {
 
   // Mute toggle — persisted to localStorage
   const [muted, setMutedState] = useState(false);
-  useEffect(() => { setMutedState(loadMutedPref()); }, []);
+  useEffect(() => { setMutedState(loadMutedPref()); warmKokoro(); }, []);
   const toggleMute = useCallback(() => {
     setMutedState((v) => {
-      setMuted(!v);
-      return !v;
+      const next = !v;
+      setMuted(next);
+      if (next) cancelSpeech();
+      return next;
     });
   }, []);
 
   // Evolution ceremony — fires when stage advances
   const prevStageRef = useRef<Stage>(clau.stage);
   const [ceremonyStageName, setCeremonyStageName] = useState<string | null>(null);
+  // Memoir chapter authored by Opus 4.7 at the stage transition. Arrives
+  // over SSE a few seconds after the local ceremony fires; the ceremony's
+  // chapter panel populates as soon as it lands.
+  const [ceremonyMemoir, setCeremonyMemoir] = useState<{
+    chapter: string;
+    givenName: string | null;
+  } | null>(null);
+  // While-you-were-gone banner — surfaces when a catch_up_dream event
+  // arrives (visitor returned after a quiet period and the server fired a
+  // background sleep cycle on their first request).
+  const [catchUpBanner, setCatchUpBanner] = useState<{
+    id: number;
+    content: string;
+    minutes: number;
+  } | null>(null);
+  const catchUpIdRef = useRef(0);
   useEffect(() => {
     const prev = prevStageRef.current;
     const next = clau.stage;
     if (next !== prev) {
       prevStageRef.current = next;
-      if (
-        (prev === "baby" && next === "teen") ||
-        (prev === "teen" && next === "adult")
-      ) {
+      // Fire the ceremony on any forward stage transition. Pre-memoir we
+      // gated to baby→teen and teen→adult because the ceremony was a flash
+      // with no content; with Opus 4.7 authoring a chapter at every
+      // transition (baby→child→teen→adult), all four stages deserve the
+      // moment.
+      const order = ["egg", "baby", "child", "teen", "adult"];
+      const fwd = order.indexOf(next) > order.indexOf(prev);
+      if (fwd) {
         setCeremonyStageName(next);
+        setCeremonyMemoir(null);
         playSound("evolution");
       }
     }
@@ -1946,12 +1970,38 @@ function Inner() {
   }, []);
 
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 640px)");
+    const mq = window.matchMedia("(max-width: 768px)");
     setIsMobile(mq.matches);
     const handler = (e: MediaQueryListEvent) => setIsMobile(e.matches);
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
   }, []);
+
+  // On mobile, override html/body overflow:hidden from globals.css (set for
+  // the desktop fixed-position layout). The CSS @media rule is authoritative
+  // in production; this useEffect is a dev-HMR safety net (Next.js sometimes
+  // serves stale compiled CSS during hot reload).
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    if (isMobile) {
+      html.style.overflow = "auto";
+      html.style.height = "auto";
+      body.style.overflow = "auto";
+      body.style.height = "auto";
+    } else {
+      html.style.overflow = "";
+      html.style.height = "";
+      body.style.overflow = "";
+      body.style.height = "";
+    }
+    return () => {
+      html.style.overflow = "";
+      html.style.height = "";
+      body.style.overflow = "";
+      body.style.height = "";
+    };
+  }, [isMobile]);
 
   // Keydown + click-outside dismiss the tour card.
   useEffect(() => {
@@ -2040,7 +2090,26 @@ function Inner() {
               crit?: boolean;
               noticing?: string | null;
             }
-          | { type: "ambient"; beat: AmbientBeat };
+          | { type: "ambient"; beat: AmbientBeat }
+          | {
+              type: "memoir";
+              chapter: {
+                id: number;
+                stage_from: string;
+                stage_to: string;
+                chapter_text: string;
+                given_name: string | null;
+                preoccupation: string | null;
+                written_at: string;
+              };
+            }
+          | {
+              type: "catch_up_dream";
+              dream_id: string;
+              content: string;
+              created_at: string;
+              minutes_idle: number;
+            };
         if (event.type === "interaction") {
           const it = event.interaction;
           if (it.created_at > sinceIsoRef.current) {
@@ -2120,7 +2189,10 @@ function Inner() {
           const beat = event.beat;
           // Bump beat counter so the heartbeat dot pops.
           setBeatCount((n) => n + 1);
-          // Render line as creature speech (gets lip-sync).
+          // Render line as creature speech (gets lip-sync). Ambient beats SSE-broadcast
+          // to every connected viewer, so we deliberately do NOT speak them — voice
+          // would fire in every open tab simultaneously. Voice fires only on the
+          // chat-reply path (per-visitor, requester-only).
           push({ kind: "clau", t: beat.line });
           // Reaction dispatch — same primitives the interact reply uses.
           // Bump generation so any in-flight pin-clearing timers from a
@@ -2143,6 +2215,28 @@ function Inner() {
             beat.mood as MoodKey,
             beat.mood_hold_ms,
           );
+        } else if (event.type === "memoir") {
+          // Opus 4.7 finished writing the chapter. Push it to the active
+          // ceremony (if any) and store the given name for the next state
+          // refresh. If no ceremony is active (e.g. visitor missed the
+          // moment), still log the chapter to the feed as a quiet beat.
+          setCeremonyMemoir({
+            chapter: event.chapter.chapter_text,
+            givenName: event.chapter.given_name,
+          });
+        } else if (event.type === "catch_up_dream") {
+          catchUpIdRef.current += 1;
+          setCatchUpBanner({
+            id: catchUpIdRef.current,
+            content: event.content,
+            minutes: Math.round(event.minutes_idle),
+          });
+          // Auto-dismiss after 14s — the dream itself also lands in the
+          // public feed, so the banner is just a "you missed this" hint.
+          const myId = catchUpIdRef.current;
+          setTimeout(() => {
+            setCatchUpBanner((prev) => (prev && prev.id === myId ? null : prev));
+          }, 14_000);
         }
       } catch {
         // malformed event — skip
@@ -2192,6 +2286,7 @@ function Inner() {
       const ghostId = push({ kind: "clau", t: "" });
       let accumulated = "";
       let sawFirstToken = false;
+      let speculativeTtsFired = "";  // stores matched text, empty = not fired
       type DoneFrame = {
         response: string;
         interaction_id?: string;
@@ -2250,6 +2345,13 @@ function Inner() {
                   sawFirstToken = true;
                   triggerLipSync(900);
                 }
+                if (!speculativeTtsFired && accumulated.length >= 25) {
+                  const m = accumulated.match(/^.{25,}?[.!?](?:\s|$)/);
+                  if (m) {
+                    speculativeTtsFired = m[0];
+                    speakText(m[0]);
+                  }
+                }
               }
             } else if (evt === "memory") {
               const p = payload as { memories?: string[]; source?: MemorySource; attributions?: string[] };
@@ -2267,6 +2369,12 @@ function Inner() {
         if (doneFrame) {
           if (doneFrame.response) {
             patchMsgText(ghostId, doneFrame.response);
+            if (speculativeTtsFired) {
+              const rest = doneFrame.response.slice(speculativeTtsFired.length).trim();
+              if (rest) appendSpeakText(rest);
+            } else {
+              speakText(doneFrame.response);
+            }
           }
           if (doneFrame.noticing) {
             patchMsgNoticing(ghostId, doneFrame.noticing);
@@ -2443,7 +2551,7 @@ function Inner() {
     ],
   );
 
-  const quickCmds = ["/feed", "/play", "/pet", "/clean", "/walk", "/train", "/sleep"];
+  const quickCmds = ["/feed", "/play", "/pet", "/sleep", "/walk", "/train", "/clean"];
   const quickCmdTitles: Record<string, string> = {
     "/feed":  "give it food. raises hunger + a little joy.",
     "/play":  "play with it. big joy boost, costs energy.",
@@ -2500,8 +2608,8 @@ function Inner() {
                 {viewersLastHour} raising it
               </span>
             </div>
-            <div className="clau-pill-row" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <span style={styles.pill} className="clau-pill-form">{FORMS[form].label}</span>
+            <div className="clau-pill-row" style={{ display: "flex", gap: 6, flexWrap: isMobile ? "nowrap" : "wrap", justifyContent: "flex-end", overflowX: isMobile ? "auto" : undefined }}>
+              {!isMobile && <span style={styles.pill} className="clau-pill-form">{FORMS[form].label}</span>}
               <span style={styles.pill}>{serverStage ?? clau.stage}</span>
               <span style={styles.pill}>
                 day {Math.floor((serverAgeHours ?? clau.age) / 24) + 1}
@@ -2518,7 +2626,7 @@ function Inner() {
                   animation: clau.sessionScore > 0 ? "clau-slidein .18s ease-out" : undefined,
                 }}
               >
-                SCORE · {String(clau.sessionScore).padStart(4, "0")}
+                {isMobile ? String(clau.sessionScore).padStart(4, "0") : `SCORE · ${String(clau.sessionScore).padStart(4, "0")}`}
               </span>
               <button
                 onClick={toggleMute}
@@ -2535,24 +2643,27 @@ function Inner() {
               >
                 {muted ? "🔇" : "🔊"}
               </button>
-              <button
-                onClick={() => setTweaksOpen((v) => !v)}
-                style={{
-                  ...styles.pill,
-                  cursor: "pointer",
-                  background: tweaksOpen
-                    ? "rgba(232,117,59,.2)"
-                    : "rgba(255,243,230,.07)",
-                  border: tweaksOpen
-                    ? `1px solid ${CLAU.orange}`
-                    : "1px solid rgba(255,243,230,.12)",
-                  color: tweaksOpen
-                    ? CLAU.orange
-                    : "rgba(255,243,230,.75)",
-                }}
-              >
-                tweaks
-              </button>
+              {!isMobile && (
+                <button
+                  className="clau-pill-tweaks"
+                  onClick={() => setTweaksOpen((v) => !v)}
+                  style={{
+                    ...styles.pill,
+                    cursor: "pointer",
+                    background: tweaksOpen
+                      ? "rgba(232,117,59,.2)"
+                      : "rgba(255,243,230,.07)",
+                    border: tweaksOpen
+                      ? `1px solid ${CLAU.orange}`
+                      : "1px solid rgba(255,243,230,.12)",
+                    color: tweaksOpen
+                      ? CLAU.orange
+                      : "rgba(255,243,230,.75)",
+                  }}
+                >
+                  tweaks
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -2668,21 +2779,64 @@ function Inner() {
             {ceremonyStageName && (
               <EvolutionCeremony
                 stage={ceremonyStageName}
-                onDone={() => setCeremonyStageName(null)}
+                chapter={ceremonyMemoir?.chapter ?? null}
+                givenName={ceremonyMemoir?.givenName ?? null}
+                onDone={() => {
+                  setCeremonyStageName(null);
+                  setCeremonyMemoir(null);
+                }}
               />
+            )}
+
+            {catchUpBanner && (
+              <div
+                key={catchUpBanner.id}
+                role="status"
+                aria-live="polite"
+                style={{
+                  position: "absolute",
+                  left: 12,
+                  right: 12,
+                  top: 12,
+                  zIndex: 220,
+                  padding: "8px 12px",
+                  background: "rgba(15,12,8,0.82)",
+                  border: "1px solid rgba(255,217,184,0.25)",
+                  borderRadius: 6,
+                  color: "#FFD9B8",
+                  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                  fontSize: 11,
+                  lineHeight: 1.5,
+                  pointerEvents: "none",
+                  animation: "clau-fade-in 220ms ease-out",
+                }}
+              >
+                <div style={{ opacity: 0.7, fontSize: 10, letterSpacing: 1 }}>
+                  💤 while you were gone ({catchUpBanner.minutes} min) — globlet dreamt
+                </div>
+                <div style={{ marginTop: 4, fontStyle: "italic" }}>
+                  {catchUpBanner.content}
+                </div>
+              </div>
             )}
 
             <VitalsHUD stats={clau.stats} rewardTicks={clau.rewardTicks} deltaFlash={deltaFlash} />
           </div>
         </div>
 
-        <div style={styles.bottomBar}>
-          <span style={{ opacity: 0.55 }}>quick:</span>
+        <div
+          style={{
+            ...styles.bottomBar,
+            ...(isMobile ? { flexWrap: "nowrap", overflowX: "auto", justifyContent: "flex-start", paddingBottom: 8, scrollbarWidth: "none" } : {}),
+          }}
+          className="clau-quick-bar"
+        >
+          <span style={{ opacity: 0.55, flexShrink: 0 }}>quick:</span>
           {quickCmds.map((c) => (
             <button
               key={c}
               title={quickCmdTitles[c]}
-              style={styles.tagPill}
+              style={{ ...styles.tagPill, ...(isMobile ? { flexShrink: 0 } : {}) }}
               onMouseEnter={(e) => {
                 e.currentTarget.style.background = "rgba(232,117,59,.15)";
                 e.currentTarget.style.borderColor = CLAU.orange;

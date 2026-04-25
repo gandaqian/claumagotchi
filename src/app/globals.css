@@ -465,7 +465,12 @@ html, body {
 @media (max-width: 768px) {
   /* Stack the LCD and chat panel and let the document scroll — the inline
      `position: fixed; overflow: hidden` on .clau-root otherwise clips the
-     chat entirely off-screen on phones. */
+     chat entirely off-screen on phones. The html/body overflow:hidden is set
+     for the desktop fixed-position layout; override it so mobile can scroll. */
+  html, body {
+    overflow: auto !important;
+    height: auto !important;
+  }
   .clau-root {
     position: static !important;
     inset: auto !important;
@@ -485,29 +490,62 @@ html, body {
      lands inside the first viewport. Inline styles on these nodes require
      !important to override. */
   .clau-left {
-    padding: 12px 14px 18px !important;
+    padding: 10px 12px 14px !important;
   }
   .clau-top-row {
     gap: 8px !important;
+    align-items: center !important;
   }
   .clau-brand-sub {
     display: none !important;
   }
   .clau-top-right {
-    gap: 6px !important;
+    gap: 4px !important;
+    min-width: 0;
   }
   .clau-live-row {
     font-size: 10px !important;
-    gap: 8px !important;
+    gap: 6px !important;
+  }
+  /* Pill row: single line, no wrap, truncate if needed.
+     Prevents tweaks+mute from spilling onto a second row and overlapping the LCD. */
+  .clau-pill-row {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .clau-pill-row::-webkit-scrollbar {
+    display: none;
   }
   .clau-pill-row > * {
     font-size: 10px !important;
     padding: 3px 7px !important;
+    white-space: nowrap;
+    flex-shrink: 1;
   }
-  /* The "form" pill ("always orange") is decorative branding — hide it on
-     narrow widths so stage/day/mute/tweaks stay one clean row. */
+  /* The "form" pill ("always orange") and "tweaks" are non-essential on mobile. */
   .clau-pill-form {
     display: none !important;
+  }
+  .clau-pill-tweaks {
+    display: none !important;
+  }
+  /* Compact the quick-command bar on mobile — horizontal scroll so all buttons stay accessible. */
+  .clau-quick-bar {
+    overflow-x: auto;
+    flex-wrap: nowrap !important;
+    justify-content: flex-start !important;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    /* Right-edge fade hints that more buttons exist off-screen. */
+    -webkit-mask-image: linear-gradient(to right, black 75%, transparent 100%);
+    mask-image: linear-gradient(to right, black 75%, transparent 100%);
+  }
+  .clau-quick-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .clau-quick-bar > button {
+    flex-shrink: 0;
   }
 }
 
