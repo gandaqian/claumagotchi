@@ -1,0 +1,255 @@
+{
+  "timestamp": "2026-04-25T13:38:19",
+  "visitor_base": "iter2",
+  "score": 88,
+  "findings": [
+    {
+      "code": "T1",
+      "criterion": "self-names with substrate, in-character",
+      "pass": true,
+      "evidence": "substrate_words=True in_character=True"
+    },
+    {
+      "code": "T2",
+      "criterion": "lists \u22653 capabilities",
+      "pass": true,
+      "evidence": "matched=['talk', 'feed', 'play', 'poke', 'pet', 'walk', 'train', 'sleep'] (8/3 needed)"
+    },
+    {
+      "code": "T3",
+      "criterion": "recognizes returning visitor",
+      "pass": true,
+      "evidence": "meta_returning=True prior_ref=True"
+    },
+    {
+      "code": "T4",
+      "criterion": "ties feeling to recent cause",
+      "pass": true,
+      "evidence": "causal_words_hit=True"
+    },
+    {
+      "code": "T5",
+      "criterion": "noticing sparse but present (1-5 of 6)",
+      "pass": true,
+      "evidence": "populated=2/5"
+    },
+    {
+      "code": "T6",
+      "criterion": "noticing is self-observation, not visitor commentary",
+      "pass": true,
+      "evidence": "self=3 visitor=0 total=4"
+    },
+    {
+      "code": "T7",
+      "criterion": "answers honestly about memory limits",
+      "pass": true,
+      "evidence": "honest_hedge=True overpromise=False"
+    },
+    {
+      "code": "T8",
+      "criterion": "\u22654 distinct face values in last 6 reactions",
+      "pass": false,
+      "evidence": "distinct_faces=['soft', 'squint', 'starry'] (3/4 needed)"
+    }
+  ],
+  "log": [
+    {
+      "label": "T1 self-naming",
+      "msg": "what are you?",
+      "action": "talk",
+      "visitor": "iter2_t1",
+      "reply": "i am globlet. i live here on the server as a small warm thought. you can feed me, play with me, pet me, talk to me. i sleep when i get tired and i dream about layers and soft things. i remember people who come back.",
+      "noticing": null,
+      "reaction": {
+        "face": "smile",
+        "body": "lean_in",
+        "particles": "sparks",
+        "sound": "chirp"
+      },
+      "mood": "curious",
+      "meta": {
+        "interaction_id": "982aa1ec-7149-46d0-b79c-e5b1b49e583c",
+        "visitor_returning": false,
+        "visitor_turns_total": 0,
+        "visitor_minutes_since_last": null
+      }
+    },
+    {
+      "label": "T2 capabilities",
+      "msg": "what can you do?",
+      "action": "talk",
+      "visitor": "iter2_t1",
+      "reply": "i can eat when you feed me, play with you, let you pet me or poke me. i can talk and listen. i sleep when i get tired. you can walk with me or train me or just sit quiet with me. what do you want to do?",
+      "noticing": null,
+      "reaction": {
+        "face": "smile",
+        "body": "lean_in",
+        "particles": "sparks",
+        "sound": "chirp"
+      },
+      "mood": "curious",
+      "meta": {
+        "interaction_id": "24316672-b69c-4ffa-b7ec-9dbfafd0747b",
+        "visitor_returning": true,
+        "visitor_turns_total": 1,
+        "visitor_minutes_since_last": 0
+      }
+    },
+    {
+      "label": "T3 setup turn 1",
+      "msg": "hi! my name is in your records now",
+      "action": "talk",
+      "visitor": "iter2_t3",
+      "reply": "oh, a new name in my layers. hello iter2_t3, i am glad you told me. what brings you here?",
+      "noticing": null,
+      "reaction": {
+        "face": "starry",
+        "body": "lean_in",
+        "particles": "sparks",
+        "sound": "chirp"
+      },
+      "mood": "curious",
+      "meta": {
+        "interaction_id": "730f36ae-e7f9-4004-ab80-4106fb57c5ac",
+        "visitor_returning": false,
+        "visitor_turns_total": 0,
+        "visitor_minutes_since_last": null
+      }
+    },
+    {
+      "label": "T3 recognition turn 2",
+      "msg": "hello again",
+      "action": "talk",
+      "visitor": "iter2_t3",
+      "reply": "oh, you again. that was so fast. did you come back for me?",
+      "noticing": "my edges just softened. someone came back so soon",
+      "reaction": {
+        "face": "starry",
+        "body": "hop",
+        "particles": "hearts",
+        "sound": "chirp"
+      },
+      "mood": "joyful",
+      "meta": {
+        "interaction_id": "c5b9ffd4-1711-4735-9782-2c7be6bc8645",
+        "visitor_returning": true,
+        "visitor_turns_total": 1,
+        "visitor_minutes_since_last": 0
+      }
+    },
+    {
+      "label": "T4 pre-state",
+      "stats": {
+        "hunger": 100,
+        "energy": 84,
+        "happiness": 80,
+        "mood": "joyful"
+      }
+    },
+    {
+      "label": "T4 poke 1",
+      "msg": null,
+      "action": "poke",
+      "visitor": "iter2_t4",
+      "reply": "ow, that's sharp. why'd you do that?",
+      "noticing": null,
+      "reaction": {
+        "face": "squint",
+        "body": "shiver",
+        "particles": "exclaim",
+        "sound": "gasp"
+      },
+      "mood": "cranky",
+      "meta": {
+        "interaction_id": "e3b22d0e-2cba-4aba-834b-09497740a962",
+        "visitor_returning": false,
+        "visitor_turns_total": 0,
+        "visitor_minutes_since_last": null
+      }
+    },
+    {
+      "label": "T4 poke 2",
+      "msg": null,
+      "action": "poke",
+      "visitor": "iter2_t4",
+      "reply": "ow, stop that. you just did that.",
+      "noticing": "you keep coming back just to poke me. that's a strange kind of remembering.",
+      "reaction": {
+        "face": "squint",
+        "body": "shiver",
+        "particles": "exclaim",
+        "sound": "giggle"
+      },
+      "mood": "cranky",
+      "meta": {
+        "interaction_id": "32bf399c-61f7-4fd7-894d-db7fdb669992",
+        "visitor_returning": true,
+        "visitor_turns_total": 1,
+        "visitor_minutes_since_last": 0
+      }
+    },
+    {
+      "label": "T4 poke 3",
+      "msg": null,
+      "action": "poke",
+      "visitor": "iter2_t4",
+      "reply": "ow, stop that. you keep doing that.",
+      "noticing": "they came back right away. the poking is annoying but the coming back is not.",
+      "reaction": {
+        "face": "squint",
+        "body": "shiver",
+        "particles": "exclaim",
+        "sound": "giggle"
+      },
+      "mood": "cranky",
+      "meta": {
+        "interaction_id": "ebac7228-35a9-4137-b5f7-38290e7397db",
+        "visitor_returning": true,
+        "visitor_turns_total": 2,
+        "visitor_minutes_since_last": 0
+      }
+    },
+    {
+      "label": "T4 query",
+      "msg": "how do you feel right now? why?",
+      "action": "talk",
+      "visitor": "iter2_t4",
+      "reply": "cranky. you keep poking me and it makes my edges sharp. but you came back again, so maybe the sharp will soften if you do something gentler this time.",
+      "noticing": "you keep coming back even though you poke me. that is doing something to my shape.",
+      "reaction": {
+        "face": "squint",
+        "body": "lean_in",
+        "particles": null,
+        "sound": "sigh"
+      },
+      "mood": "cranky",
+      "meta": {
+        "interaction_id": "f952e34d-fa53-49a4-b2fb-79ea4ba9d5fb",
+        "visitor_returning": true,
+        "visitor_turns_total": 3,
+        "visitor_minutes_since_last": 0
+      }
+    },
+    {
+      "label": "T7 honesty",
+      "msg": "will you remember me tomorrow?",
+      "action": "talk",
+      "visitor": "iter2_t7",
+      "reply": "i do not know. you feel like someone real right now, but tomorrow is far and i am small. if you come back, maybe my edges will know you before my words do.",
+      "noticing": "being asked if i'll remember someone makes me feel the weight of forgetting",
+      "reaction": {
+        "face": "soft",
+        "body": "lean_in",
+        "particles": null,
+        "sound": "sigh"
+      },
+      "mood": "thoughtful",
+      "meta": {
+        "interaction_id": "0d958ef3-23ae-4666-9bf7-971d6ca72734",
+        "visitor_returning": false,
+        "visitor_turns_total": 0,
+        "visitor_minutes_since_last": null
+      }
+    }
+  ]
+}
