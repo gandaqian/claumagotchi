@@ -1,6 +1,6 @@
 # Personality Architecture — Research Brief
 
-**Claumagotchi** · April 2026 · Built on MiniMax via OpenAI-compatible SDK
+**Globlet** · April 2026 · Built on MiniMax via OpenAI-compatible SDK
 
 ---
 
@@ -82,7 +82,7 @@ This is less a separate architecture and more a framing of what the current syst
 
 ---
 
-## Recommended Next Steps for Claumagotchi
+## Recommended Next Steps for Globlet
 
 These are opinionated recommendations, ranked by impact-to-effort. None require new infrastructure.
 

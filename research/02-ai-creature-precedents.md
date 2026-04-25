@@ -1,4 +1,4 @@
-# 02 — AI Creature Precedents: What to Steal for Claumagotchi
+# 02 — AI Creature Precedents: What to Steal for Globlet
 
 Survey of LLM/AI creature + character projects, filtered for **hackathon-speed copyability** (Next.js + SQLite + Claude API, 4 days). Focus: persistence tricks, personality patterns, community dynamics, viral hooks.
 

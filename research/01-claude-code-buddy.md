@@ -33,7 +33,7 @@ Sources (official repo issues confirm both existence and removal):
 
 2. **`cpaczek/any-buddy`** — lets you pick exact species/rarity/eyes/hat/name (binary-patches the old built-in; breaks on each Claude Code update). Repo: [github.com/cpaczek/any-buddy](https://github.com/cpaczek/any-buddy)
 
-## Relevance to Claumagotchi
+## Relevance to Globlet
 
 `/buddy` is thematically similar (pet in your terminal) but **architecturally different** from what we're building: it was per-user and local, we're building one shared public creature with evolving personality. We are NOT blocked by its removal. If useful for demo flavor, the `claude-buddy` MCP plugin is the cleanest install — but it's unrelated to our Next.js app code path.
 

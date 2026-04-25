@@ -220,7 +220,7 @@ function pickKeyword(q: string): string {
 // summary generator; Hindsight-side bank may already be poisoned with old
 // strings so we scrub at read time too.
 //
-// Rebrand note: the project used to be "Clau/Claumagotchi"; summaries from
+// Rebrand note: the project used to be "Clau/Claumagotchi" (now Globlet); summaries from
 // before the rebrand still say "Clau" literally. Replacements target
 // "Globlet" now, and a final pass rewrites residual "Clau" → "Globlet" so
 // pre-rebrand bank entries don't leak the old brand through the memory pill.

@@ -1,4 +1,4 @@
-# Claumagotchi — Pixel UI Tech Research (Day 2 push)
+# Globlet — Pixel UI Tech Research (Day 2 push)
 
 Goal: ship a Tamagotchi-style UI in Next.js 16 + Tailwind v4 + TS in ~2 days. Each item is rated **Low / Med / High** effort-to-ship.
 

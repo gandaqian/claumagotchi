@@ -1,4 +1,4 @@
-# Claumagotchi — Research Index
+# Globlet — Research Index
 
 Hackathon window: 4 days. Stack locked: Next.js 16 + SQLite + Anthropic SDK (Sonnet 4.6 / Opus 4.7). This folder is intel, not a plan — synthesized from three parallel research passes.
 
