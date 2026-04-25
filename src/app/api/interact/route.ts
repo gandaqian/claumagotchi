@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import {
+  countInteractionsToday,
   getCreature,
   getRecentStatShift,
   getVisitorContext,
@@ -18,10 +19,10 @@ import {
   applyMoodShift,
   applyPersonalityDeltas,
   nextStage,
-  shouldReflect,
 } from "@/lib/creature";
 import { callLLM, callLLMStream } from "@/lib/llm";
-import { reflectInternal } from "@/lib/reflect";
+import { softTruncate } from "@/lib/reflect";
+import { maybeWriteMemoirChapter } from "@/lib/memoir";
 import {
   countInteractionsSinceBurstEvent,
   getRecentDreams,
@@ -61,8 +62,10 @@ import type {
 export const dynamic = "force-dynamic";
 
 const MAX_MESSAGE_LEN = 500;
+const MAX_DAILY_INTERACTIONS = 3000;
 const MAX_VISITOR_NAME_LEN = 40;
-const RATE_LIMIT_MS = 3000;
+const FLOOD_GATE_MS = 1000;  // fast IP-level check — stops floods before JSON parsing
+const RATE_LIMIT_MS = 3000;  // per-visitor throttle — keyed by name so shared-IP offices don't block each other
 
 // Hot-path memory budget. Semantic recall() is 5-6s on the live sidecar so
 // we never block on it; instead we:
@@ -95,10 +98,13 @@ async function raceWithTimeout<T>(
   }
 }
 
-// Per-IP rate limit — in-memory, single-instance only. Fly.io with
-// `scale count=1` satisfies this. Do not scale horizontally without moving
-// the limiter out of process.
+// Two-tier rate limiting:
+//   1. IP flood gate (FLOOD_GATE_MS) — fast check before JSON parsing, stops bots
+//   2. Per-visitor throttle (RATE_LIMIT_MS) — keyed by visitor_name so multiple
+//      judges at the same office NAT IP each get their own independent window
+// Single-instance only — do not scale horizontally without moving limiters out of process.
 const lastRequestByIp = new Map<string, number>();
+const lastRequestByVisitor = new Map<string, number>();
 
 function ipFrom(req: NextRequest): string {
   const xff = req.headers.get("x-forwarded-for");
@@ -109,11 +115,12 @@ function ipFrom(req: NextRequest): string {
 }
 
 function pruneRateLimitMap(now: number) {
-  // Cheap amortized cleanup so the Map doesn't grow unbounded over a long
-  // uptime. Only runs occasionally; O(n) scan is fine at hackathon scale.
   if (lastRequestByIp.size < 500) return;
   for (const [k, t] of lastRequestByIp) {
-    if (now - t > RATE_LIMIT_MS * 20) lastRequestByIp.delete(k);
+    if (now - t > FLOOD_GATE_MS * 20) lastRequestByIp.delete(k);
+  }
+  for (const [k, t] of lastRequestByVisitor) {
+    if (now - t > RATE_LIMIT_MS * 20) lastRequestByVisitor.delete(k);
   }
 }
 const VALID_ACTIONS: ReadonlySet<ActionType> = new Set<ActionType>([
@@ -207,7 +214,10 @@ function validateBody(
   let visitor_name: string | undefined;
   if (b.visitor_name !== undefined && b.visitor_name !== null) {
     if (typeof b.visitor_name !== "string") return { error: "visitor_name must be string" };
-    visitor_name = b.visitor_name.slice(0, MAX_VISITOR_NAME_LEN);
+    visitor_name = b.visitor_name
+      .slice(0, MAX_VISITOR_NAME_LEN)
+      .replace(/[\x00-\x1F\x7F<>'"]/g, "")
+      .trim();
   }
 
   let interaction_id: string | undefined;
@@ -404,7 +414,7 @@ function parsePayload(raw: string): CreatureResponsePayload | null {
     // intentionally light — readability over rigidity.
     const noticingRaw =
       typeof p.noticing === "string" && p.noticing.trim().length > 0
-        ? p.noticing.trim().slice(0, 120)
+        ? softTruncate(p.noticing.trim(), 120)
         : null;
     const noticing = noticingRaw && noticingRaw.length > 1 ? noticingRaw : null;
     return {
@@ -484,18 +494,26 @@ export async function POST(req: NextRequest) {
   // First request boots the ambient heartbeat loop. Idempotent.
   startHeartbeatOnce();
 
-  // Rate limit first — before any JSON parsing so spam-bots can't burn CPU.
+  // Tier-1: IP flood gate — fast check before JSON parsing stops bots cold.
   const nowMs = Date.now();
   const ip = ipFrom(req);
-  const last = lastRequestByIp.get(ip) ?? 0;
-  if (nowMs - last < RATE_LIMIT_MS) {
+  const lastIp = lastRequestByIp.get(ip) ?? 0;
+  if (nowMs - lastIp < FLOOD_GATE_MS) {
     return NextResponse.json(
-      { error: "rate_limited", retry_after_ms: RATE_LIMIT_MS - (nowMs - last) },
+      { error: "rate_limited", retry_after_ms: FLOOD_GATE_MS - (nowMs - lastIp) },
       { status: 429 },
     );
   }
   lastRequestByIp.set(ip, nowMs);
   pruneRateLimitMap(nowMs);
+
+  // Global daily interaction cap — prevents API credit runaway.
+  if (countInteractionsToday() >= MAX_DAILY_INTERACTIONS) {
+    return NextResponse.json(
+      { error: "daily_limit_reached", message: "Globlet needs rest. Come back tomorrow!" },
+      { status: 429 },
+    );
+  }
 
   let rawBody: unknown;
   try {
@@ -513,6 +531,18 @@ export async function POST(req: NextRequest) {
     parsed.visitor_name && parsed.visitor_name.trim().length > 0
       ? parsed.visitor_name.trim()
       : "anonymous";
+
+  // Tier-2: per-visitor throttle — keyed by name so multiple visitors behind
+  // the same office NAT each get their own independent 3s window.
+  const visitorKey = visitor_name !== "anonymous" ? visitor_name : ip;
+  const lastVisitor = lastRequestByVisitor.get(visitorKey) ?? 0;
+  if (nowMs - lastVisitor < RATE_LIMIT_MS) {
+    return NextResponse.json(
+      { error: "rate_limited", retry_after_ms: RATE_LIMIT_MS - (nowMs - lastVisitor) },
+      { status: 429 },
+    );
+  }
+  lastRequestByVisitor.set(visitorKey, nowMs);
 
   // Past here we commit to the streaming response path. Register the
   // in-flight interact so the heartbeat loop stays quiet while we work.
@@ -796,9 +826,15 @@ export async function POST(req: NextRequest) {
           noticing: payload.noticing ?? null,
         });
 
-        if (shouldReflect(total_interactions)) {
-          void reflectInternal().catch((err) =>
-            console.error("[interact] reflectInternal failed:", err),
+        // Stage transition → memoir chapter (Opus 4.7). Fire-and-forget;
+        // the chapter is published over SSE when it lands so the
+        // EvolutionCeremony can pick it up.
+        if (fresh.stage !== stage) {
+          void maybeWriteMemoirChapter({
+            previousStage: fresh.stage,
+            newStage: stage,
+          }).catch((err) =>
+            console.error("[interact] maybeWriteMemoirChapter failed:", err),
           );
         }
 

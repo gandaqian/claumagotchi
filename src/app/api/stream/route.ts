@@ -3,12 +3,16 @@ import { subscribe, type BroadcastEvent } from "@/lib/broadcast";
 import { startHeartbeatOnce } from "@/lib/heartbeat";
 import { getRecentInteractions } from "@/lib/db";
 import { warmSessionCache } from "@/lib/memory-cache";
+import { ipFromRequest } from "@/lib/rate-limit";
 
 // SSE endpoint. Every viewer holds one open connection and receives ambient
 // beats + real interaction echoes as they happen — replaces the old 3s
 // polling loop and the canned ambient setIntervals.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const MAX_SSE_PER_IP = 10; // allows office/team with shared IP to have multiple tabs open
+const sseConnections = new Map<string, number>();
 
 const PROXY_KEEPALIVE_MS = 25_000;
 
@@ -25,6 +29,13 @@ function ipFrom(req: NextRequest): string {
 }
 
 export async function GET(req: NextRequest) {
+  const ip = ipFromRequest(req);
+  const conns = sseConnections.get(ip) ?? 0;
+  if (conns >= MAX_SSE_PER_IP) {
+    return new Response("too many connections", { status: 429 });
+  }
+  sseConnections.set(ip, conns + 1);
+
   // Boot the heartbeat the first time anyone connects. Idempotent.
   startHeartbeatOnce();
 
@@ -70,6 +81,9 @@ export async function GET(req: NextRequest) {
     cancel() {
       if (unsubscribe) unsubscribe();
       if (keepAlive) clearInterval(keepAlive);
+      const cur = sseConnections.get(ip) ?? 1;
+      if (cur <= 1) sseConnections.delete(ip);
+      else sseConnections.set(ip, cur - 1);
     },
   });
 
@@ -83,6 +97,9 @@ export async function GET(req: NextRequest) {
       clearInterval(keepAlive);
       keepAlive = null;
     }
+    const cur = sseConnections.get(ip) ?? 1;
+    if (cur <= 1) sseConnections.delete(ip);
+    else sseConnections.set(ip, cur - 1);
   });
 
   return new Response(stream, {

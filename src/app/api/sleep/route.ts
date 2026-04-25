@@ -3,8 +3,11 @@ import { dreamInternal } from "@/lib/dream";
 import { getCreature, updateCreature } from "@/lib/db";
 import { publish } from "@/lib/broadcast";
 import type { AmbientMood, DreamTriggerReason } from "@/types";
+import { makeRateLimiter, ipFromRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
+
+const sleepRateLimit = makeRateLimiter(30_000); // max 1 sleep trigger per 30s per IP
 
 const VALID_REASONS: DreamTriggerReason[] = ["energy", "idle", "manual"];
 
@@ -14,6 +17,15 @@ const VALID_REASONS: DreamTriggerReason[] = ["energy", "idle", "manual"];
 // interaction threshold — the caller decides. The cooldown guard inside
 // dreamInternal() prevents spam.
 export async function POST(req: NextRequest) {
+  const ip = ipFromRequest(req);
+  const { allowed, retryAfterMs } = sleepRateLimit(ip);
+  if (!allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retry_after_ms: retryAfterMs },
+      { status: 429 },
+    );
+  }
+
   let reason: DreamTriggerReason = "manual";
   try {
     const body = await req.json().catch(() => ({}));
