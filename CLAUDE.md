@@ -322,6 +322,7 @@ Three project-specific subagents in `.claude/agents/`. Invoke them when the work
 **Skills** in `.claude/skills/`: `/improve-creature`, `/tune-game`, `/polish-ui`.
 
 ## Important Notes
+- Always include `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>` in every commit message.
 - This is a HACKATHON project. Favor speed over perfection.
 - The creature must feel ALIVE. Personality > features.
 - Keep the frontend charming and retro. The pixel art aesthetic is core.
