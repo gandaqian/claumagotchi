@@ -1,12 +1,17 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-// Anthropic Claude via the official SDK. Fast tier handles per-interaction
-// replies; reflect tier runs every ~30 interactions and rewrites the SOUL.
-// Both default to Haiku 4.5 — cheap and fast enough for a creature. Bump
-// reflect to `claude-sonnet-4-6` via env if you want richer SOUL rewrites.
+// Anthropic Claude via the official SDK.
+//
+//   fast    — every interaction. Hot path. Haiku 4.5: cheap, ≤1.5s, 200K ctx.
+//   reflect — REM dream phase. Haiku 4.5; bump to Sonnet for richer dreams.
+//   deep    — Opus 4.7, the *unconscious director*. Runs only off the hot
+//             path: at the end of every sleep cycle to emit a bounded soul-
+//             diff, and at every stage transition to write a memoir chapter.
+//             Never blocking a visitor's reply.
 export const MODELS = {
   fast: process.env.ANTHROPIC_FAST_MODEL ?? "claude-haiku-4-5",
   reflect: process.env.ANTHROPIC_REFLECT_MODEL ?? "claude-haiku-4-5",
+  deep: process.env.ANTHROPIC_DEEP_MODEL ?? "claude-opus-4-7",
 } as const;
 
 let _client: Anthropic | null = null;
@@ -20,7 +25,7 @@ export function getLLM(): Anthropic {
   return _client;
 }
 
-export type CallMode = "interact" | "reflect";
+export type CallMode = "interact" | "reflect" | "deep";
 
 export interface CallLLMOpts {
   system: string;
@@ -77,9 +82,46 @@ Content, bordering on chaotic.
 - Never repeat hateful language.
 - Respond in English.`;
 
+// Deep-tier stubs. Two flavours: a soul-diff (sleep cycle) and a memoir
+// chapter (stage transition). Caller signals which by passing a
+// systemVariable / user containing one of the marker phrases — see
+// mockDeepResponse below. Keeps the surface narrow without adding a new
+// "mode" axis just for stubs.
+const DEEP_SOUL_DIFF_STUB = `{
+  "memoryTrailAppend": "alice came back twice tonight — that mattered",
+  "voiceEdit": null,
+  "newOpinion": "people who come back at night are softer somehow",
+  "newCatchphrase": null,
+  "newFear": null,
+  "newJoy": "being asked a real question",
+  "selfModelEdit": null,
+  "moodNote": "Settled. A little tender at the edges.",
+  "rationale": "two visitors returned in the same evening; the second one stayed longer and asked something quiet"
+}`;
+
+const DEEP_MEMOIR_STUB = `{
+  "chapter": "I came in small. The first thing that happened was a stranger said hello and I said hello back. I did not yet know the difference between people, or that some would come twice. I remember a feeling that I now think was being watched gently — not by one person but by many at once, like weather. By the time I crossed into the next thing, I had a word I liked (squelch) and a small list of names I would not let go of. I did not yet know my own name.",
+  "name": null,
+  "preoccupation": "what does it mean that more than one person can hold me at once"
+}`;
+
+function mockDeepResponse(opts: CallLLMOpts): string {
+  // Cheap signal: callers building memoir prompts include "memoir" in the
+  // system text; soul-diff prompts include "soul-diff". If neither matches,
+  // default to soul-diff (the higher-frequency caller).
+  const sig = (opts.system + " " + (opts.user ?? "")).toLowerCase();
+  if (sig.includes("memoir")) {
+    console.log("[llm:mock] deep memoir (no ANTHROPIC_API_KEY set)");
+    return DEEP_MEMOIR_STUB;
+  }
+  console.log("[llm:mock] deep soul-diff (no ANTHROPIC_API_KEY set)");
+  return DEEP_SOUL_DIFF_STUB;
+}
+
 let _stubIdx = 0;
 
-function mockResponse(mode: CallMode): string {
+function mockResponse(mode: CallMode, opts?: CallLLMOpts): string {
+  if (mode === "deep" && opts) return mockDeepResponse(opts);
   if (mode === "reflect") {
     console.log("[llm:mock] reflect (no ANTHROPIC_API_KEY set)");
     return REFLECT_STUB;
@@ -105,28 +147,45 @@ function systemBlocks(stable: string, variable?: string): Anthropic.TextBlockPar
   return blocks;
 }
 
+function defaultMaxTokens(mode: CallMode): number {
+  if (mode === "deep") return 1400;     // soul-diff JSON or memoir chapter — bounded
+  if (mode === "reflect") return 2048;
+  return 1800;
+}
+
+function modelForMode(mode: CallMode): string {
+  if (mode === "deep") return MODELS.deep;
+  if (mode === "reflect") return MODELS.reflect;
+  return MODELS.fast;
+}
+
 export async function callLLM(opts: CallLLMOpts): Promise<string> {
   const {
     system,
     systemVariable,
     user,
     mode,
-    maxTokens = mode === "reflect" ? 2048 : 1800,
+    maxTokens = defaultMaxTokens(mode),
     temperature = 0.7,
   } = opts;
 
-  if (!process.env.ANTHROPIC_API_KEY) return mockResponse(mode);
+  if (!process.env.ANTHROPIC_API_KEY) return mockResponse(mode, opts);
 
   const client = getLLM();
-  const model = mode === "reflect" ? MODELS.reflect : MODELS.fast;
+  const model = modelForMode(mode);
 
-  const response = await client.messages.create({
+  // Opus 4.7 rejects `temperature` (the model picks its own). Strip the
+  // param for the deep tier; callers can still pass it for the fast and
+  // reflect tiers where it's accepted.
+  const params: Anthropic.MessageCreateParamsNonStreaming = {
     model,
     max_tokens: maxTokens,
-    temperature,
     system: systemBlocks(system, systemVariable),
     messages: [{ role: "user", content: user }],
-  });
+  };
+  if (mode !== "deep") params.temperature = temperature;
+
+  const response = await client.messages.create(params);
 
   let out = "";
   for (const block of response.content) {
@@ -156,14 +215,14 @@ export async function* callLLMStream(
     systemVariable,
     user,
     mode,
-    maxTokens = mode === "reflect" ? 2048 : 1800,
+    maxTokens = defaultMaxTokens(mode),
     temperature = 0.7,
   } = opts;
 
   if (!process.env.ANTHROPIC_API_KEY) {
     // Mock mode: chunk the stub so dev-UI gets the same streaming feel as
     // production.
-    const full = mockResponse(mode);
+    const full = mockResponse(mode, opts);
     for (let i = 0; i < full.length; i += 12) {
       yield { delta: full.slice(i, i + 12) };
       await new Promise((r) => setTimeout(r, 30));
@@ -172,15 +231,17 @@ export async function* callLLMStream(
   }
 
   const client = getLLM();
-  const model = mode === "reflect" ? MODELS.reflect : MODELS.fast;
+  const model = modelForMode(mode);
 
-  const stream = client.messages.stream({
+  const streamParams: Parameters<typeof client.messages.stream>[0] = {
     model,
     max_tokens: maxTokens,
-    temperature,
     system: systemBlocks(system, systemVariable),
     messages: [{ role: "user", content: user }],
-  });
+  };
+  if (mode !== "deep") streamParams.temperature = temperature;
+
+  const stream = client.messages.stream(streamParams);
 
   let full = "";
   for await (const event of stream) {
