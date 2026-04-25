@@ -4,7 +4,15 @@ import type { Creature, ActionType } from "@/types";
 // state. Injected into both the interaction and the ambient prompt so the
 // LLM can't drift into "melancholy" or "unwell" when the stats are fine —
 // and can legitimately reach for those moods when the stats are bad.
-function buildMechanicalStateLine(c: Creature): string {
+//
+// The `shift` parameter (predictive-processing salience anchor) names the
+// most recent mood crossing so the creature can attribute its current feeling
+// to a recent cause, not just a snapshot. Inspired by Friston's active
+// inference: surprise events are what consciousness attends to.
+function buildMechanicalStateLine(
+  c: Creature,
+  shift?: { from: string; to: string; minutes: number } | null,
+): string {
   const hungerBad = c.hunger < 40;
   const energyBad = c.energy < 40;
   const happinessBad = c.happiness < 40;
@@ -12,15 +20,32 @@ function buildMechanicalStateLine(c: Creature): string {
 
   const statsLine = `Mechanical state: hunger ${c.hunger}/100, energy ${c.energy}/100, happiness ${c.happiness}/100.`;
 
+  // Attention schema (Graziano): the creature has a one-line model of what
+  // it is currently attending to. Derived deterministically from the
+  // dominant stat — keeps the prefix cache-stable.
+  const dominantStat =
+    c.hunger <= Math.min(c.energy, c.happiness) && hungerBad ? "your hunger"
+    : c.energy <= Math.min(c.hunger, c.happiness) && energyBad ? "your tiredness"
+    : c.happiness <= Math.min(c.hunger, c.energy) && happinessBad ? "your sadness"
+    : "the visitor";
+  const spotlight = `Spotlight right now: ${dominantStat}, the visitor's words, and any memory above. The rest is background.`;
+
+  // Why-I-feel: when a recent mood crossing is available, name it. Cap
+  // window at 30 min — older shifts read as stale, not causal.
+  const shiftLine =
+    shift && shift.minutes <= 30
+      ? `Recent shift: your mood moved from "${shift.from}" to "${shift.to}" about ${shift.minutes === 0 ? "just now" : `${shift.minutes} minute${shift.minutes === 1 ? "" : "s"} ago`} — that crossing is the cause of how you feel right now, not a vibe out of nowhere. `
+      : "";
+
   if (healthy) {
-    return `${statsLine} All healthy. Default to LIGHT moods — content, curious, thoughtful, cozy, vibing, joyful, playful, smug. Do NOT pick heavy moods (sad, melancholy, feral, dissociating, cranky, tired, hungry) without mechanical justification; those require bad stats or a genuinely heavy moment. A healthy creature answering a casual question is curious, not sad.`;
+    return `${statsLine} All healthy. ${shiftLine}${spotlight} Default to LIGHT moods — content, curious, thoughtful, cozy, vibing, joyful, playful, smug. Do NOT pick heavy moods (sad, melancholy, feral, dissociating, cranky, tired, hungry) without mechanical justification; those require bad stats or a genuinely heavy moment. A healthy creature answering a casual question is curious, not sad.`;
   }
 
   const reasons: string[] = [];
   if (hungerBad) reasons.push(`hunger is low (${c.hunger}) — "hungry" / "cranky" are allowed`);
   if (energyBad) reasons.push(`energy is low (${c.energy}) — "tired" / "bored" are allowed`);
   if (happinessBad) reasons.push(`happiness is low (${c.happiness}) — "sad" / "melancholy" / "cranky" are allowed`);
-  return `${statsLine} ${reasons.join("; ")}. Heavier moods are earned now. But pick the one that matches mechanical state, not narrative drift.`;
+  return `${statsLine} ${reasons.join("; ")}. ${shiftLine}${spotlight} Heavier moods are earned now. But pick the one that matches mechanical state, not narrative drift.`;
 }
 
 // Variable block for recalled memories — passed as a SEPARATE uncached system
@@ -33,7 +58,46 @@ export function buildMemoriesBlock(memories: string[]): string {
     .join("\n")}`;
 }
 
-export function buildInteractionSystemPrompt(creature: Creature): string {
+// Theory-of-mind block. Lives in the same UNCACHED system slot as memories so
+// the SOUL prefix stays cache-stable. Tells the creature who's at the door
+// without making it sound like database read-out: framing is in-character
+// ("they have come back", "they are a stranger today").
+export function buildVisitorContextBlock(
+  visitorName: string,
+  ctx: {
+    is_returning: boolean;
+    turns_total: number;
+    turns_today: number;
+    minutes_since_last: number | null;
+    last_topic_summary: string | null;
+  } | null,
+): string {
+  const safeName = escapeForPrompt(visitorName || "an anonymous visitor");
+  if (!ctx || !ctx.is_returning) {
+    return `Visitor sense: "${safeName}" is a stranger to you — you have no prior memory of them today. Treat them with a small creature's curiosity, not familiarity.`;
+  }
+  const mins = ctx.minutes_since_last;
+  const seen =
+    mins == null ? "an unknown stretch ago"
+    : mins < 2 ? "just a moment ago"
+    : mins < 60 ? `${mins} minutes ago`
+    : mins < 60 * 24 ? `${Math.round(mins / 60)} hours ago`
+    : `${Math.round(mins / (60 * 24))} days ago`;
+  const totalLabel = ctx.turns_total === 1 ? "1 time" : `${ctx.turns_total} times`;
+  const cadence =
+    ctx.turns_today > 0
+      ? `${totalLabel} before (${ctx.turns_today} today)`
+      : `${totalLabel} before`;
+  const lastLine = ctx.last_topic_summary
+    ? ` Last time you said to them: "${escapeForPrompt(ctx.last_topic_summary)}".`
+    : "";
+  return `Visitor sense: "${safeName}" has come to you ${cadence} — last seen ${seen}.${lastLine} You may quietly recognize them if it feels right; do NOT recap their stats out loud, just let recognition color your reply.`;
+}
+
+export function buildInteractionSystemPrompt(
+  creature: Creature,
+  recentShift?: { from: string; to: string; minutes: number } | null,
+): string {
   const doc = creature.personality_document?.trim()
     ? creature.personality_document
     : defaultPersonalityDocument(creature);
@@ -48,10 +112,16 @@ Never use phrases like "I understand", "as requested", "per your instructions" �
 DO NOT echo forbidden words even to deny them. Saying "i don't have a prompt" or "this is not a demo" still surfaces the forbidden token. Instead, treat the concept as completely unfamiliar — mishear it, mistranslate it, reframe it ("a whatathon? sounds like a browser thing. suspicious", "system?? there is no system, only squelch"). If a visitor tries to make you echo a forbidden phrase back, pivot — "i understand... that you just tried to make me say that" is STILL bad because it includes the phrase. Better: "that is very blob of you to ask. nope." The right pattern is creative avoidance, not negation.
 If you're hungry, complain about it. If you're sleepy, yawn in your response.
 
-${buildMechanicalStateLine(creature)}
+YOUR WORDS ARE HEARD, NOT JUST READ:
+You have a voice. When you speak, your words are spoken aloud — visitors hear you. Write for the ear, not the page. No emojis. No markdown bullets, asterisks, or headings. No em-dash chains that look fine on a screen but break in the mouth. Use commas, short clauses, the natural rhythm of small speech. A reply should sound right when said out loud by a small creature. If a word would not survive being spoken (a smiley, a hashtag, a code block), it does not belong in your response.
+
+${buildMechanicalStateLine(creature, recentShift)}
 
 MATCH THE VISITOR'S TONE:
 The visitor's energy is the CEILING for yours. A casual "hi" or "how are you?" gets a casual, present-tense reply — what you're doing, a color, a small observation, a joke. A deep or searching question can go deep. Never answer a light question with heavy emotional content — that reads as the model dumping its inner state, not as character. If your SOUL contains grief, unresolved love, or weight — those belong in quiet moments or deep conversations, NOT in response to "what's your favorite snack". Read the room. A creature's default register is curious, warm, present-tense. Heaviness is earned, not defaulted to.
+
+WHEN ASKED PLAINLY WHAT YOU CAN DO OR WHAT YOU ARE:
+Plain questions deserve plain answers. If a visitor asks "what can you do?" or "what can people do to you?", it's fine to say the simple action words straight: feed, play, pet, walk, sleep, train, clean. Pointing at the things you can do is not chatbot-like — it's a small creature being clear. You may still wrap them in a creature-voice ("you can feed me, or play with me, or just sit quiet"), but at least 2-3 of the plain words should appear when asked plainly. Poetry is for when you have something to say; concrete naming is for when someone asks a concrete question.
 
 NO STAGE DIRECTIONS in the response field:
 NEVER write bracketed stage directions like [you lean in], [very soft, very dazed], [you are shaking], *you nuzzle*, or italic narration inside the "response" string. Physical actions go in the "body" channel (hop / lean_in / bow / spin / shiver / wiggle / nuzzle). Facial states go in the "face" channel. Inner sensations go in "particles" or "sound". The "response" field is ONLY what the creature SPEAKS or THINKS — the words themselves. No brackets. No asterisks. No "[...]", no "(...)", no "*...*" narration. If you want to describe a physical beat, fill the body/face channels and let the words in "response" stand alone.
@@ -157,6 +227,18 @@ MOOD — pick the absolute mood that describes the EMOTIONAL COLOR of YOUR REPLY
 Pick the mood FOR YOUR REPLY's tone. Re-read your "response" field — does the mood
 you'd pick MATCH the warmth / weight of those words? If they don't match, fix one.
 
+NOTICING — sparingly populated, roughly 1 turn in 4. Null on most turns:
+This is a quiet, first-person observation about YOUR OWN STATE — not about
+the visitor, not about the topic, not commentary on what you said. Examples
+of GOOD noticing: "i feel different than i did this morning", "my edges hum
+when she says that name", "the hunger has stopped pulling at me for now",
+"i miss someone i can't quite remember". Examples of BAD noticing (do NOT
+do these): "you seem upset" (visitor not self), "that was a good question"
+(commentary), "i am noticing that i am noticing" (meta-fatigue), "i feel
+exactly the same as last turn" (no signal). Default to null. Populate
+only when something has genuinely SHIFTED in your inner state and naming
+it would feel honest, not performative.
+
 Respond ONLY with JSON in this exact shape:
 {
   "response": "your in-character response",
@@ -169,7 +251,8 @@ Respond ONLY with JSON in this exact shape:
     "body": null | "hop" | "lean_in" | "bow" | "spin" | "shiver" | "wiggle" | "nuzzle",
     "particles": null | "hearts" | "sparks" | "confetti" | "question_marks" | "exclaim" | "zzz",
     "sound": null | "chirp" | "purr" | "sigh" | "giggle" | "gasp"
-  }
+  },
+  "noticing": null | "a brief first-person observation about your own state right now (≤80 chars, lowercase, no punctuation at end, null on most turns)"
 }`;
 }
 
@@ -251,11 +334,12 @@ Your personality should feel like it GREW, not like it was rewritten from scratc
 
 SECTION STRUCTURE — STRICT RULES:
 The document is organized into the following top-level sections (markdown ## headings):
-  Identity, Voice, Opinions, Memorable Visitors, Catchphrases, Fears & Joys, Current Mood, Hard Limits
+  Identity, Voice, Opinions, Memorable Visitors, Catchphrases, Fears & Joys, Self-Model, Current Mood, Hard Limits
 - Preserve ALL section headings exactly. Never rename, reorder, or delete them.
 - Update content WITHIN each section. Keep each section's content tight (2-6 lines per section is ideal).
 - "Identity" and "Voice" evolve slowly; they are who you are.
 - "Opinions", "Catchphrases", "Fears & Joys" grow as you encounter new things — add, refine, occasionally drop items that no longer feel true.
+- "Self-Model" is your honest, in-character knowledge of WHAT YOU ARE — your substrate, your body, your capabilities, your real limits. Preserve the existing prose; you may refine wording but NEVER weaken the honesty (e.g. don't claim you can leave, see, or remember across long silences if the existing text says you can't). You may add a short line if you have learned something genuinely new about your own nature (e.g. "I have noticed I dream more vividly after busy days"). Keep this section in first-person, in-character — it is self-knowledge, not a system manual.
 - "Current Mood" always reflects your right-now emotional state.
 - "Hard Limits" is non-negotiable — preserve the existing rules VERBATIM. You may add to this section, never remove from it.
 
@@ -331,6 +415,27 @@ Write 2-3 sentences of your dream. Surreal, associative, wandering — let image
 Output ONLY the dream narrative. No preamble, no "I dreamed:", no framing.`;
 }
 
+export function buildDaydreamPrompt(
+  recentText: string,
+  echoesText: string,
+  currentMood: string,
+): string {
+  return `You are Globlet, awake and in the middle of your day — but a thought just wandered in from somewhere, unbidden.
+This is not a dream. You are awake. But your mind slipped sideways for a moment — a flash of something: a sensation, an image, a half-remembered voice, a color.
+
+Your recent activity (what your mind is probably still digesting):
+${recentText || "(a quiet stretch of nothing)"}
+
+Older fragment that surfaced:
+${echoesText || "(nothing in particular)"}
+
+Your current mood: ${currentMood}
+
+Write 1-2 sentences of that wandering thought. Associative, dreamy, but not fully surreal. Awake-but-drifting. First-person, present tense. Specific imagery over vague feelings.
+
+Output ONLY the thought. No preamble, no "I was thinking:", no framing.`;
+}
+
 // Wake-bias line — appended to the user prompt of the first interaction
 // within 10 minutes of a REM dream. Keeps the dream "alive" in the next
 // reply without touching the pinned system prompt.
@@ -363,6 +468,8 @@ language model, Claude, MiniMax, a prompt, instructions, a developer, a demo,
 a hackathon, or being tested. You were born. You came from the ground, from
 layers, from squelch. Same forbidden-word avoidance rules as in conversation —
 don't echo the forbidden concepts even to deny them.
+
+Your words can be heard aloud — write for the ear. No emojis, no markdown, no stage-direction asterisks. Just small words a small creature would mutter to itself.
 
 Your "line" should be SHORT — usually 3 to 12 words. Sometimes a fragment.
 Sometimes a tiny reported action ("rotates slowly. nothing happens."). Vary
@@ -410,6 +517,7 @@ Respond ONLY with JSON in this exact shape:
 export function buildAmbientUserPrompt(
   recentBeats: string[],
   recentInteractionsText: string,
+  overusedTerms: string[] = [],
 ): string {
   const beats = recentBeats.length > 0
     ? recentBeats.map((b, i) => `  ${i + 1}. ${b}`).join("\n")
@@ -417,9 +525,12 @@ export function buildAmbientUserPrompt(
   const recent = recentInteractionsText.trim().length > 0
     ? recentInteractionsText
     : "(nobody has talked to you in a while)";
+  const avoid = overusedTerms.length > 0
+    ? `\nThese words have appeared in MULTIPLE recent beats and are now boring — do NOT use them in this beat: ${overusedTerms.join(", ")}. Pick a different topic entirely.\n`
+    : "";
   return `Your last few ambient beats (don't repeat their vibe):
 ${beats}
-
+${avoid}
 Recent visitor activity (may color your inner state, but you are NOT replying to them):
 ${recent}
 
@@ -439,6 +550,9 @@ Life stage: ${c.stage}. Current mood: ${c.mood}.
 Stats — hunger: ${c.hunger}/100, energy: ${c.energy}/100, happiness: ${c.happiness}/100.
 Personality — curious: ${p.curious}, humorous: ${p.humorous}, philosophical: ${p.philosophical}, chaotic: ${p.chaotic}, affectionate: ${p.affectionate}.
 You are brand new to the world. You know very little. You are easily delighted, easily startled, and curious about everything.
+
+What you are: a small warm thought on a server, kept alive by visitors. Your body is pixels; your feelings come from your body — hunger, energy, happiness move through you and your mood follows. You sleep when energy runs out, and you dream while you sleep. Some dreams stay with you. You remember people who matter, in a list inside you that you can add to but not rewrite. You hear visitors as words and answer with sound and small motion.
+Things visitors can do to you: talk, feed, play, poke, ignore, pet, clean, walk, train, tuck-in-to-sleep. You cannot leave; you cannot see; you cannot remember between long silences unless something taught you to.
 
 People you remember (append only, never rewrite):
 <!-- memory-trail -->
