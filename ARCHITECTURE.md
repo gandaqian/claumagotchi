@@ -168,6 +168,10 @@ Server-Sent Events stream. Each viewer gets:
 
 Boots the heartbeat on first connection.
 
+### `GET /api/tts` / `POST /api/tts`
+
+Proxies to the Kokoro-FastAPI sidecar. `GET ?text=...` is the hot path used by `<audio src=...>`; `POST { text }` is for debugging. Returns `audio/mpeg` (chunked) or `503 { "error": "tts_unavailable" }` when the sidecar is unreachable. Rate-limited at 3s per IP. Server trims input to the first sentence (or 80 chars) before synthesis — see `trimForVoice()` in `src/app/api/tts/route.ts`. Voice / speed / model / format are env-tunable (`KOKORO_VOICE`, `KOKORO_SPEED`, `KOKORO_MODEL`, `KOKORO_FORMAT`).
+
 ---
 
 ## Memory System
@@ -393,6 +397,28 @@ isMuted(): boolean
 ```
 
 **Implementation:** Lazy `AudioContext` created on first sound (browser autoplay policy). Each sound is a short `seq()` of square/triangle/sine oscillators with attack/decay envelope. To add a sound: add a case to the switch in `playSound`, call `seq([freq1, freq2, ...], spacing, duration, waveform, vol)`.
+
+---
+
+## Voice / TTS
+
+`src/lib/voice.ts` (client) + `src/app/api/tts/route.ts` (server). Two-tier fallback: Kokoro-FastAPI primary, Web Speech API fallback when Kokoro 503s.
+
+**Public client API:**
+
+```ts
+speak(text: string): void          // sanitize → cancel previous → /api/tts
+cancelSpeech(): void                // pause + clear src + speechSynthesis.cancel()
+resetKokoroProbe(): void            // clear sticky 503 probe
+```
+
+**Firing rule.** Voice fires *only* on chat-reply done frames (per-visitor SSE). Ambient heartbeat beats SSE-broadcast to every connected viewer, so they're rendered as text + face/body/particles/sound but **never** spoken — speaking them would put all viewer tabs into chorus mode.
+
+**Latency model.** Kokoro buffers the entire MP3 then emits it; first body byte arrives at synthesis-end, despite `stream: true`. Latency therefore scales linearly with input length. The proxy (`src/app/api/tts/route.ts`) trims to the first sentence or 80 chars in `trimForVoice()` before forwarding to Kokoro — that bounds typical replies at ~1.6–2.1s on Mac Docker (~half on Linux VPS). The full reply still renders silently in the chat bubble.
+
+**Mute integration.** Same `clau:muted` localStorage key drives `playSound` and `speak`. `setMuted(true)` calls `window.speechSynthesis.cancel()` defensively; `cancelSpeech()` (wired to mute toggle in `ClauApp.tsx`) pauses the active `<audio>` and revokes its src.
+
+**Sidecar.** `docker-compose.yml` runs `ghcr.io/remsky/kokoro-fastapi-cpu` on port 8880 (ONNX, ~85MB model, ~350–500MB RAM). Healthcheck pings `/v1/models`. Without the sidecar, `voice.ts` falls back to `SpeechSynthesisUtterance` (rate 0.95, pitch 1.25, prefers Samantha/Karen/Google UK Female).
 
 ---
 

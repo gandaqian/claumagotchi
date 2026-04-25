@@ -40,6 +40,9 @@ yarn-error.log*
 # sqlite data
 /data
 
+# deployment ops (server IPs, SSH details — keep private)
+DEPLOYMENT.md
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

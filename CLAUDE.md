@@ -22,7 +22,7 @@ Built for the "Built with Opus 4.7" Claude Code hackathon (April 21–26, 2026).
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS v4 (pinned `4.2.4`) + custom `clau-*` keyframes in `src/app/globals.css`
 - **Animations**: CSS keyframes (primary) + GSAP (evolution ceremony only)
-- **Audio**: Web Audio API — procedural synthesis, no audio files (`src/lib/sound.ts`)
+- **Audio**: Web Audio API — procedural synthesis, no audio files (`src/lib/sound.ts`) + Kokoro TTS (`src/lib/voice.ts`, Docker sidecar port 8880)
 - **Database**: SQLite via `better-sqlite3` (`data/globlet.db`, gitignored)
 - **AI**: Anthropic SDK — `claude-haiku-4-5` per interaction, `claude-sonnet-4-6` optional for reflection. Prompt caching on SOUL prefix.
 - **Semantic memory**: Hindsight sidecar (Docker, port 8888) — local embeddings, embedded Postgres
@@ -38,9 +38,13 @@ npm run dev          # start dev server on port 3100
 npm run reset        # wipe the SQLite row back to seed (creature restart)
 npm run build        # production build
 
-# Hindsight semantic memory (optional — requires Docker sidecar running)
+# Sidecars (optional Docker services)
+docker compose up -d          # start Kokoro TTS (:8880) — falls back to Web Speech if absent
+
+# Hindsight semantic memory (optional)
 npm run memory:status    # check sidecar connection
 npm run memory:backfill  # one-shot backfill of existing interactions
+npm run memory:sync      # sync recent interactions to Hindsight
 ```
 
 ## Stage System
@@ -98,6 +102,13 @@ ANTHROPIC_API_KEY=...                    # required for real responses
 ANTHROPIC_FAST_MODEL=claude-haiku-4-5   # optional override (interact)
 ANTHROPIC_REFLECT_MODEL=claude-haiku-4-5  # optional override (reflection — bump to claude-sonnet-4-6)
 
+# Kokoro TTS sidecar (optional — falls back to Web Speech API when unset/unreachable)
+KOKORO_BASE_URL=http://localhost:8880
+KOKORO_VOICE=af_aoede                   # voice ID — see Kokoro voicepacks
+KOKORO_SPEED=1.0                        # 1.0 = natural; >1 lifts pitch + cadence
+KOKORO_MODEL=kokoro                     # model name passed to /v1/audio/speech
+KOKORO_FORMAT=mp3                       # response format (mp3 | wav | pcm)
+
 # Hindsight semantic memory (optional — no-op stubs when unset)
 HINDSIGHT_BASE_URL=http://localhost:8888
 HINDSIGHT_BANK_ID=globlet-global
@@ -127,6 +138,23 @@ isMuted()
 
 To add a new sound: add a case to the switch in `playSound` and call `seq([freq1, freq2, ...], spacing, duration, waveform, vol)`. **Do NOT add audio files to `public/`.**
 
+## Voice System (TTS)
+
+`src/lib/voice.ts` — Kokoro TTS pipeline with Web Speech API fallback. Client-side only (`"use client"`).
+
+**Public API:**
+```ts
+speak(text)          // synthesize via Kokoro → /api/tts?text=... → <audio>; falls back to Web Speech
+cancelSpeech()       // cancel current utterance + abort speechSynthesis
+resetKokoroProbe()   // reset sticky "kokoro unavailable" flag
+```
+
+**Where it fires.** Only on chat-reply done frames (`speakText(doneFrame.response)` in `ClauApp.tsx`). Ambient heartbeat beats are deliberately silent — they SSE-broadcast to every viewer, so speaking them would have all open tabs talking in unison. Voice is per-visitor: chat replies stream via SSE only to the requester.
+
+**Latency.** Bounded by Kokoro synthesis time (~1.6–2.1s for typical first sentences on Mac Docker; ~half on a Linux VPS). Kokoro doesn't actually chunk-stream despite `stream:true` — first body byte arrives at synthesis-end — so the server-side first-sentence trim (`VOICE_HARDCAP = 80` chars) in `src/app/api/tts/route.ts` is the real lever. Full reply still renders silently in the chat bubble.
+
+**Server proxy.** `src/app/api/tts/route.ts` — `GET ?text=...` or `POST {text}`. Returns 503 when sidecar unreachable (client drops to Web Speech). Rate-limited at 3s per IP (same cadence as `/api/interact`). Max 600 chars. Sidecar runs via `docker-compose.yml` (`ghcr.io/remsky/kokoro-fastapi-cpu` — ONNX runtime, ~85MB model, ~350–500MB RAM).
+
 ## Development Phases
 
 ### Phase 1: Foundation (Day 1) ✓
@@ -154,11 +182,14 @@ To add a new sound: add a case to the switch in `playSound` and call `seq([freq1
 - [ ] Evolution naming ceremony fully wired
 
 ### Phase 3: Polish & Deploy (Day 3)
-- [ ] Mobile responsive layout
-- [ ] Deploy to Fly.io
+- [x] Mobile responsive layout
+- [x] Deploy — **globlet.lol** (Caddy + PM2 + Docker Kokoro; see `DEPLOYMENT.md`)
 - [x] Rate limiting (3s per IP, in-memory)
 - [x] Dream system (`src/lib/dream.ts` + `POST /api/sleep`)
 - [x] Real-time broadcast layer (SSE, pub/sub, heartbeat)
+- [x] Kokoro TTS sidecar (`docker-compose.yml`, Web Speech fallback)
+- [x] Memoir system (`src/lib/memoir.ts`, `GET /api/memoir`, `/memoir` page)
+- [x] SOUL diff system (`src/lib/soul.ts`) — live SOUL edits with capped fields
 
 ### Phase 4: Demo & Submit (Day 4)
 - [ ] Record demo video
@@ -172,9 +203,12 @@ globlet/
 ├── CLAUDE.md              ← this file: developer guide
 ├── ARCHITECTURE.md        ← full tech reference (schemas, APIs, decisions)
 ├── MINDCHITECTURE.md      ← cognitive architecture + research papers
+├── AGENTS.md              ← agent capability overview
+├── docker-compose.yml     # Kokoro TTS sidecar (port 8880)
+├── .env.local             # secrets — see .env.local.example
+├── .env.local.example     # template with all supported vars
 ├── package.json
 ├── next.config.ts
-├── .env.local             # ANTHROPIC_API_KEY (+ optional overrides)
 ├── .claude/
 │   ├── agents/
 │   │   ├── gameplay-programmer.md
@@ -197,19 +231,26 @@ globlet/
 │   │   ├── layout.tsx
 │   │   ├── page.tsx
 │   │   ├── globals.css        # all clau-* keyframes
+│   │   ├── memoir/page.tsx    # creature autobiography timeline
+│   │   ├── memory/page.tsx    # Hindsight bank viewer (diagnostic)
 │   │   └── api/
 │   │       ├── interact/route.ts
 │   │       ├── state/route.ts
 │   │       ├── feed/route.ts
 │   │       ├── reflect/route.ts
 │   │       ├── sleep/route.ts
-│   │       └── stream/route.ts
+│   │       ├── stream/route.ts
+│   │       ├── memoir/route.ts    # GET — autobiography chapters + soul diffs
+│   │       └── tts/route.ts       # GET/POST — Kokoro proxy, 503 → client falls back
 │   ├── lib/
 │   │   ├── db.ts              # SQLite setup + queries
 │   │   ├── creature.ts        # stage, mood, sleep, reflect gate
 │   │   ├── llm.ts             # Anthropic SDK + mock-mode
 │   │   ├── prompts.ts         # system prompts (interaction, reflection, ambient, dream)
 │   │   ├── sound.ts           # Web Audio API synthesis
+│   │   ├── voice.ts           # Kokoro TTS pipeline + Web Speech fallback
+│   │   ├── soul.ts            # SOUL diff applier (field caps, section parser)
+│   │   ├── memoir.ts          # memoir chapter writer (LLM, chapter insert)
 │   │   ├── moderation.ts      # input-side keyword blocklist
 │   │   ├── memory.ts          # Hindsight client (no-op when unconfigured)
 │   │   ├── memory-cache.ts    # per-visitor warm cache (5min TTL)
@@ -218,6 +259,11 @@ globlet/
 │   │   ├── heartbeat.ts       # ambient beat loop
 │   │   └── broadcast.ts       # in-process pub/sub for SSE fan-out
 │   ├── components/
+│   │   ├── ActivityFeed.tsx
+│   │   ├── CreatureScreen.tsx
+│   │   ├── CreatureView.tsx
+│   │   ├── InteractionPanel.tsx
+│   │   ├── StatsBar.tsx
 │   │   └── clau/
 │   │       ├── ClauApp.tsx            # main app + useClau hook
 │   │       ├── data.ts                # mood/form data, dialogue
@@ -229,7 +275,14 @@ globlet/
 │       └── index.ts
 ├── scripts/
 │   ├── reset-creature.mjs
-│   └── backfill-hindsight.mjs
+│   ├── backfill-hindsight.mjs
+│   ├── memory-status.mjs
+│   ├── sync-hindsight.mjs
+│   ├── recall-bench.mjs
+│   └── mind/              # Python research scripts
+│       ├── interview.py
+│       ├── playtest.py
+│       └── quantify.py
 └── data/
     ├── globlet.db             # gitignored
     └── seed/
@@ -261,7 +314,7 @@ Three project-specific subagents in `.claude/agents/`. Invoke them when the work
 - Keep the frontend charming and retro. The pixel art aesthetic is core.
 - The creature should NEVER sound like a chatbot or AI assistant. It's a creature.
 - Rate limit: 1 interaction per 3 seconds per IP (`RATE_LIMIT_MS`, in-memory LRU per IP).
-- SQLite file lives in `./data/globlet.db` — gitignored. Local-only until we swap the persistence layer for deploy.
+- SQLite file lives in `./data/globlet.db` — gitignored. Production server details in `DEPLOYMENT.md` (gitignored).
 - Single shared global state: SQLite row id=1 is the one creature — all visitors mutate it.
 
 ## Gotchas
@@ -274,4 +327,6 @@ Three project-specific subagents in `.claude/agents/`. Invoke them when the work
 
 - **Never delete `.env.local` or its keys without permission.**
 
-- **Mock mode**: without `ANTHROPIC_API_KEY`, the creature uses canned responses from `src/lib/llm.ts`. Without `HINDSIGHT_BASE_URL`, the memory system uses no-op stubs from `src/lib/memory.ts`. Both degrade gracefully.
+- **Mock mode**: without `ANTHROPIC_API_KEY`, the creature uses canned responses from `src/lib/llm.ts`. Without `HINDSIGHT_BASE_URL`, the memory system uses no-op stubs from `src/lib/memory.ts`. Without `KOKORO_BASE_URL` or when sidecar is unreachable, `voice.ts` drops to Web Speech API. All three degrade gracefully.
+
+- **Kokoro sidecar first-boot**: the ONNX model download happens on first `docker compose up`. Subsequent starts are fast (~2–3s). The `voice.ts` probe is sticky per session — one 503 suppresses Kokoro for the rest of that browser session (`resetKokoroProbe()` to retry).
