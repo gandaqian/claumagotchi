@@ -6,7 +6,7 @@ import type { AmbientMood, DreamTriggerReason } from "@/types";
 
 export const dynamic = "force-dynamic";
 
-const VALID_REASONS: DreamTriggerReason[] = ["energy", "idle", "burst", "manual"];
+const VALID_REASONS: DreamTriggerReason[] = ["energy", "idle", "manual"];
 
 // Manual sleep trigger. Called by the client when the creature falls asleep
 // from energy exhaustion, from the /sleep slash command, or from a dev-panel
@@ -65,10 +65,12 @@ export async function POST(req: NextRequest) {
         { status: 200 },
       );
     }
+    const consolidation = "consolidation" in result ? result.consolidation : null;
+    const rem = "rem" in result ? result.rem : result;
     return NextResponse.json({
       ok: true,
-      consolidation: result.consolidation,
-      rem: result.rem,
+      consolidation,
+      rem,
       creature: rested,
     });
   } catch (err) {

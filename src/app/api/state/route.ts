@@ -6,6 +6,7 @@ import {
 } from "@/lib/db";
 import {
   dreamInternal,
+  getFreshestDaydream,
   getFreshestRemDream,
   shouldIdleDream,
 } from "@/lib/dream";
@@ -61,5 +62,6 @@ export async function GET(req: NextRequest) {
   }
 
   const last_dream = getFreshestRemDream();
-  return NextResponse.json({ creature, viewers_last_hour, last_dream });
+  const last_daydream = getFreshestDaydream();
+  return NextResponse.json({ creature, viewers_last_hour, last_dream, last_daydream });
 }

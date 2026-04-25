@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   countInteractionsSinceLastDream,
+  getFreshestDaydream,
   getCreature,
   getRecentDreams,
   getRecentInteractions,
   insertDream,
   insertInteraction,
+  minutesSinceLastDaydream,
   minutesSinceLastDream,
 } from "@/lib/db";
 import {
@@ -15,6 +17,7 @@ import {
 } from "@/lib/reflect";
 import {
   buildConsolidationPrompt,
+  buildDaydreamPrompt,
   buildDreamPrompt,
 } from "@/lib/prompts";
 import { callLLM } from "@/lib/llm";
@@ -34,6 +37,7 @@ import type { Dream, DreamTriggerReason, Interaction } from "@/types";
 const BURST_THRESHOLD = 15;
 const IDLE_MINUTES = 240; // 4 hours
 const COOLDOWN_SECONDS = 60;
+const DAYDREAM_COOLDOWN_SECONDS = 120; // 2 min — daydreams fire mid-conversation
 const CONSOLIDATION_MAX_INTERACTIONS = 20;
 const CONSOLIDATION_MAX_CHARS = 800;
 const DREAM_MAX_CHARS = 500;
@@ -67,6 +71,11 @@ function inCooldown(): boolean {
 // blocks the second entry for as long as the first is running. Single-
 // instance only; for multi-instance deploys the DB cooldown is the fallback.
 let _dreaming = false;
+let _daydreaming = false;
+
+function inDaydreamCooldown(): boolean {
+  return minutesSinceLastDaydream() * 60 < DAYDREAM_COOLDOWN_SECONDS;
+}
 
 // Pick up to 2 echoes via Hindsight semantic recall on the dream seed text.
 // Returns an empty array on failure — dream prompt handles the "(none)" case.
@@ -81,9 +90,97 @@ async function fetchEchoes(seed: string): Promise<RecalledMemory[]> {
   return shuffled.slice(0, 2);
 }
 
+async function runDaydreamCycle(
+  triggerReason: DreamTriggerReason,
+): Promise<Dream | null> {
+  const creature = getCreature();
+  const recent = getRecentInteractions(10);
+  if (recent.length === 0) {
+    console.log(`[daydream] nothing to seed, skipping`);
+    return null;
+  }
+
+  const seed = recent.slice(0, 3)
+    .map((r) => r.message ?? r.creature_response ?? "")
+    .filter(Boolean)
+    .join(" ");
+  const echoes = await fetchEchoes(seed);
+  const echoText = formatRecalledEchoes(echoes);
+
+  const system = buildDaydreamPrompt(
+    formatInteractions(recent.slice(0, 5)),
+    echoText,
+    creature.mood,
+  );
+
+  let content = "";
+  let succeeded = true;
+  try {
+    const raw = await callLLM({
+      system,
+      user: "Have your wandering thought now.",
+      mode: "interact",
+      temperature: 0.9,
+    });
+    content = stripPreamble(raw.trim()).slice(0, 280);
+  } catch (err) {
+    console.error("[daydream] LLM call failed:", err);
+    content = "something slipped through — a color, a sound, gone.";
+    succeeded = false;
+  }
+
+  const daydream: Dream = {
+    id: randomUUID(),
+    created_at: new Date().toISOString(),
+    phase: "daydream",
+    content,
+    trigger_reason: triggerReason,
+    inspired_by_interaction_ids: recent.slice(0, 5).map((r) => r.id),
+  };
+  insertDream(daydream);
+
+  if (succeeded) {
+    void retainDream(daydream);
+    try {
+      insertInteraction({
+        id: randomUUID(),
+        visitor_name: "globlet",
+        action_type: "dream" as unknown as Interaction["action_type"],
+        message: null,
+        creature_response: content,
+        mood_before: creature.mood,
+        mood_after: creature.mood,
+        created_at: daydream.created_at,
+      });
+    } catch (err) {
+      console.warn("[daydream] feed row failed:", err);
+    }
+  }
+
+  console.log(`[daydream] complete (trigger=${triggerReason}, echoes=${echoes.length})`);
+  return daydream;
+}
+
 export async function dreamInternal(
   triggerReason: DreamTriggerReason,
-): Promise<{ consolidation: Dream; rem: Dream } | null> {
+): Promise<{ consolidation: Dream; rem: Dream } | Dream | null> {
+  if (triggerReason === "burst") {
+    if (_daydreaming) {
+      console.log(`[daydream] in-flight, skipping`);
+      return null;
+    }
+    if (inDaydreamCooldown()) {
+      console.log(`[daydream] cooldown active, skipping`);
+      return null;
+    }
+    _daydreaming = true;
+    try {
+      return await runDaydreamCycle(triggerReason);
+    } finally {
+      _daydreaming = false;
+    }
+  }
+
   if (_dreaming) {
     console.log(`[dream] cycle in-flight (trigger=${triggerReason}), skipping`);
     return null;
@@ -210,7 +307,7 @@ async function runDreamCycle(
     try {
       insertInteraction({
         id: randomUUID(),
-        visitor_name: "clau",
+        visitor_name: "globlet",
         action_type: "dream" as unknown as Interaction["action_type"],
         message: null,
         creature_response: remContent,
@@ -249,3 +346,6 @@ export function getFreshestRemDream(): Dream | null {
   const age = (Date.now() - new Date(rems[0].created_at).getTime()) / 3_600_000;
   return age < 24 ? rems[0] : null;
 }
+
+// Returns the most recent daydream within the last 24h, or null.
+export { getFreshestDaydream } from "@/lib/db";
