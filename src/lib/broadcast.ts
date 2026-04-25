@@ -3,6 +3,7 @@ import type {
   AmbientBeat,
   AmbientMood,
   Interaction,
+  MemoirChapter,
   Reaction,
   MoodShift,
 } from "@/types";
@@ -32,7 +33,25 @@ export type BroadcastEvent =
       // an italic muted line beneath the reply. Null on most turns.
       noticing?: string | null;
     }
-  | { type: "ambient"; beat: AmbientBeat };
+  | { type: "ambient"; beat: AmbientBeat }
+  | {
+      // Stage transition memoir chapter — Opus 4.7 has just authored the
+      // retrospective for the just-finished life stage. Subscribers (the
+      // EvolutionCeremony) render the chapter text and optional self-given
+      // name. Only fires at stage transitions (≤3 times per creature life).
+      type: "memoir";
+      chapter: MemoirChapter;
+    }
+  | {
+      // Catch-up dream: a sleep cycle that fired on a returning visitor's
+      // first request after a quiet period. The "while you were gone..."
+      // banner is rendered when this event arrives.
+      type: "catch_up_dream";
+      dream_id: string;
+      content: string;
+      created_at: string;
+      minutes_idle: number;
+    };
 
 declare global {
   var __claumaBroadcast: EventEmitter | undefined;
