@@ -132,6 +132,39 @@ function seedIfEmpty(db: Database.Database) {
       "UPDATE creature SET personality_document = ? WHERE id = 1",
     ).run(seedSoul);
   }
+  patchVoiceAwareness(db);
+}
+
+const VOICE_AWARENESS_LINE =
+  "You have a voice. When you speak, visitors hear you — your words are sounds, not just text on a page. Speak the way a small creature speaks: short, warm, no emojis, no symbols, just words that sit nicely in the air.";
+
+function patchVoiceAwareness(db: Database.Database) {
+  const row = db
+    .prepare("SELECT personality_document FROM creature WHERE id = 1")
+    .get() as { personality_document: string } | undefined;
+  if (!row) return;
+  const doc = row.personality_document ?? "";
+  if (!doc.trim()) return;
+  if (doc.includes("visitors hear you")) return; // idempotent marker
+
+  const lines = doc.split("\n");
+  let voiceStart = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim().toLowerCase() === "## voice") { voiceStart = i; break; }
+  }
+  if (voiceStart === -1) return;
+
+  let voiceEnd = lines.length;
+  for (let i = voiceStart + 1; i < lines.length; i++) {
+    if (lines[i].startsWith("## ")) { voiceEnd = i; break; }
+  }
+  let insertAt = voiceEnd;
+  while (insertAt > voiceStart + 1 && lines[insertAt - 1].trim() === "") insertAt--;
+  lines.splice(insertAt, 0, VOICE_AWARENESS_LINE);
+
+  db.prepare("UPDATE creature SET personality_document = ? WHERE id = 1")
+    .run(lines.join("\n"));
+  console.log("[db] patched live SOUL with voice-awareness line");
 }
 
 interface CreatureRow {
@@ -374,6 +407,22 @@ export function countInteractionsSinceLastDream(): number {
   return row.c ?? 0;
 }
 
+// Count interactions since the later of the most recent rem OR daydream.
+// Resets the burst gate after either path fires, preventing infinite re-fire.
+export function countInteractionsSinceBurstEvent(): number {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS c FROM interactions
+       WHERE action_type != 'dream'
+         AND created_at > COALESCE(
+           (SELECT MAX(created_at) FROM dreams WHERE phase IN ('rem', 'daydream')),
+           '1970-01-01'
+         )`,
+    )
+    .get() as { c: number };
+  return row.c ?? 0;
+}
+
 // Minutes since the most recent REM dream. Returns Infinity if no dream
 // has ever happened — first-run triggers correctly without a null check.
 export function minutesSinceLastDream(): number {
@@ -386,6 +435,115 @@ export function minutesSinceLastDream(): number {
   if (!row) return Infinity;
   const then = new Date(row.created_at).getTime();
   return (Date.now() - then) / 60_000;
+}
+
+export function minutesSinceLastDaydream(): number {
+  const row = getDb()
+    .prepare(
+      `SELECT created_at FROM dreams WHERE phase = 'daydream'
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get() as { created_at: string } | undefined;
+  if (!row) return Infinity;
+  return (Date.now() - new Date(row.created_at).getTime()) / 60_000;
+}
+
+export function getFreshestDaydream(): Dream | null {
+  const rows = getRecentDreams(1, "daydream");
+  if (rows.length === 0) return null;
+  const age = (Date.now() - new Date(rows[0].created_at).getTime()) / 3_600_000;
+  return age < 24 ? rows[0] : null;
+}
+
+// Predictive-processing salience helper. Returns the most recent mood
+// crossing from the interactions log (mood_before != mood_after) along with
+// minutes-since. Lets the creature say "you feel cranky NOW because your
+// mood shifted N minutes ago", grounding affect in observable history.
+// Pure SQL, ~5ms.
+export function getRecentStatShift(): {
+  from: string;
+  to: string;
+  minutes: number;
+} | null {
+  const cutoff = new Date(Date.now() - 90 * 60_000).toISOString(); // last 90 min
+  const row = getDb()
+    .prepare(
+      `SELECT mood_before, mood_after, created_at
+       FROM interactions
+       WHERE created_at > ?
+         AND mood_before IS NOT NULL
+         AND mood_after IS NOT NULL
+         AND mood_before != mood_after
+         AND action_type NOT IN ('dream', 'ambient')
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(cutoff) as {
+      mood_before: string;
+      mood_after: string;
+      created_at: string;
+    } | undefined;
+  if (!row) return null;
+  const minutes = Math.max(
+    0,
+    Math.round((Date.now() - new Date(row.created_at).getTime()) / 60_000),
+  );
+  return { from: row.mood_before, to: row.mood_after, minutes };
+}
+
+// Theory-of-mind helper. Pure SQL; ~5ms. Returns null for the "anonymous"
+// pseudonym and for visitors with no prior interactions. Excludes the
+// internal pseudo-actions ('dream', 'ambient') so they don't inflate
+// turn counts. The hot path uses this alongside Hindsight memory recall to
+// give the creature a sense of who it's talking to.
+export function getVisitorContext(name: string): {
+  is_returning: boolean;
+  turns_total: number;
+  turns_today: number;
+  minutes_since_last: number | null;
+  last_topic_summary: string | null;
+} | null {
+  if (!name || name === "anonymous") return null;
+  const dayCutoff = new Date(Date.now() - 86_400_000).toISOString();
+  const stats = getDb()
+    .prepare(
+      `SELECT
+         COUNT(*)                                               AS turns_total,
+         SUM(CASE WHEN created_at > ? THEN 1 ELSE 0 END)        AS turns_today,
+         MAX(created_at)                                        AS last_at
+       FROM interactions
+       WHERE visitor_name = ?
+         AND action_type NOT IN ('dream', 'ambient')`,
+    )
+    .get(dayCutoff, name) as {
+      turns_total: number | null;
+      turns_today: number | null;
+      last_at: string | null;
+    };
+  const turns_total = stats.turns_total ?? 0;
+  if (turns_total === 0) return null;
+  const minutes_since_last = stats.last_at
+    ? Math.max(0, Math.round((Date.now() - new Date(stats.last_at).getTime()) / 60_000))
+    : null;
+  const lastResp = getDb()
+    .prepare(
+      `SELECT creature_response
+       FROM interactions
+       WHERE visitor_name = ?
+         AND creature_response IS NOT NULL
+         AND action_type NOT IN ('dream', 'ambient')
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(name) as { creature_response: string | null } | undefined;
+  const last_topic_summary = lastResp?.creature_response
+    ? lastResp.creature_response.slice(0, 120).replace(/\s+/g, " ").trim()
+    : null;
+  return {
+    is_returning: true,
+    turns_total,
+    turns_today: stats.turns_today ?? 0,
+    minutes_since_last,
+    last_topic_summary,
+  };
 }
 
 export function countDistinctVisitorsLastHour(): number {
