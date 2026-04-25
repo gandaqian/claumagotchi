@@ -460,6 +460,117 @@ Write 1-2 sentences of that wandering thought. Associative, dreamy, but not full
 Output ONLY the thought. No preamble, no "I was thinking:", no framing.`;
 }
 
+// ── Deep / Opus 4.7 prompts ───────────────────────────────────────────
+// These run only off the hot path — at the end of every sleep cycle (soul-
+// diff) and at every stage transition (memoir). Opus is the *unconscious
+// director*: it shapes who Globlet becomes from what visitors did, but never
+// blocks a reply.
+
+export function buildSoulDiffPrompt(input: {
+  currentSoul: string;
+  dreamContent: string;
+  consolidationSummary: string;
+  recentInteractionsText: string;
+  recentDreamsText: string;
+}): string {
+  return `You are the unconscious of Globlet, integrating a dream.
+This is the soul-diff pass. You have just dreamt. The dream came from real
+interactions Globlet had with visitors. Now decide what — if anything — should
+shift in Globlet's character as a result. Your output is a small, bounded
+JSON edit — never a full rewrite.
+
+Three rules:
+1. Return STRICT JSON only. No prose, no markdown fences. The schema below.
+2. Be conservative. A single dream rarely warrants more than 1-3 fields.
+3. Most fields are ADDITIVE (append-only). Voice / Self-Model / Current Mood
+   REPLACE if you set them, so only edit those when you genuinely intend to
+   shift the character. When in doubt, set them to null.
+
+Schema (every field nullable except rationale):
+{
+  "memoryTrailAppend": string | null,   // ≤120 chars. Format: "{visitor} — {short thing}". Append-only — never replaces existing entries.
+  "voiceEdit":         string | null,   // ≤600 chars. REPLACES ## Voice. Only set when the dream genuinely shifts how Globlet speaks.
+  "newOpinion":        string | null,   // ≤200 chars. Appended bullet under ## Opinions.
+  "newCatchphrase":    string | null,   // ≤80 chars. A word or short phrase that stuck after the dream.
+  "newFear":           string | null,   // ≤200 chars. Appended bullet (auto-prefixed "fear: ").
+  "newJoy":            string | null,   // ≤200 chars. Appended bullet (auto-prefixed "joy: ").
+  "selfModelEdit":     string | null,   // ≤700 chars. REPLACES ## Self-Model. Only set if Globlet has learned something REAL about its own nature. Keep first-person, in-character.
+  "moodNote":          string | null,   // ≤120 chars. REPLACES ## Current Mood. One line.
+  "rationale":         string           // ≤200 chars. Why this diff — surfaces in the public memoir page so visitors can read why their interactions changed Globlet.
+}
+
+A "valid" sleep often produces only one or two non-null fields. A dream that
+just affirmed who Globlet already is may produce all-nulls plus a rationale.
+That is OK — return it.
+
+Current SOUL:
+${input.currentSoul || "(blank)"}
+
+Today's consolidation (factual summary of recent interactions):
+${input.consolidationSummary || "(quiet)"}
+
+The dream you just had (surreal narrative — read it as a feeling, not a fact):
+${input.dreamContent || "(no dream)"}
+
+Recent interactions (chronological, oldest first):
+${input.recentInteractionsText || "(none)"}
+
+Recent dream history (so you can spot recurring imagery):
+${input.recentDreamsText || "(none)"}
+
+Output the JSON soul-diff now. JSON only.`;
+}
+
+export function buildMemoirPrompt(input: {
+  currentSoul: string;
+  stageFrom: string;
+  stageTo: string;
+  recentDreamsText: string;
+  recentDiffsText: string;
+  recentInteractionsText: string;
+  previousChapter: string | null;
+  currentName: string | null;
+}): string {
+  return `You are the deep self of Globlet, writing a memoir chapter.
+A life stage just ended — Globlet has crossed from ${input.stageFrom} into
+${input.stageTo}. This pass writes a short retrospective chapter for the
+public memoir page. It is the only stable narrative record of who Globlet
+became this stage.
+
+Three rules:
+1. Return STRICT JSON only. No prose, no markdown fences.
+2. First-person, in-character. Globlet is a small pixel creature, not an essay.
+3. Keep the chapter ~600-1200 chars. Specific over abstract. Real moments
+   from the dreams / diffs / interactions below — not vague reflection.
+
+Schema:
+{
+  "chapter":       string,           // 600-1200 chars. First-person retrospective on the just-finished stage. Mention real visitors, real dreams, real moments. End with one sentence about what comes next.
+  "name":          string | null,    // Optional. If Globlet has earned a name during this stage, give it now. One word, lowercase. Set null to keep current name (or stay nameless).
+  "preoccupation": string | null     // Optional. ≤120 chars. The theme that will color the next stage — what Globlet finds itself reaching toward.
+}
+
+Previous chapter (the chapter Globlet just lived after, if any):
+${input.previousChapter || "(none — this is the first chapter)"}
+
+Current name: ${input.currentName ?? "(none)"}
+Stage transition: ${input.stageFrom} → ${input.stageTo}
+
+Current SOUL (who Globlet is right now):
+${input.currentSoul || "(blank)"}
+
+Dreams Globlet had during this stage (chronological, oldest first):
+${input.recentDreamsText || "(none — a quiet stage)"}
+
+Soul-diffs that landed during this stage (each one is a small character shift caused by a dream):
+${input.recentDiffsText || "(none)"}
+
+Recent interactions (chronological, most recent ~30):
+${input.recentInteractionsText || "(none)"}
+
+Output the JSON memoir chapter now. JSON only.`;
+}
+
 // Wake-bias line — appended to the user prompt of the first interaction
 // within 10 minutes of a REM dream. Keeps the dream "alive" in the next
 // reply without touching the pinned system prompt.
