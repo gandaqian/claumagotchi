@@ -2252,7 +2252,6 @@ function Inner() {
   }, [push, triggerFace, triggerReactionBody, moodShiftToMoodKey]);
 
   const [input, setInput] = useState("");
-  const [tweaksOpen, setTweaksOpen] = useState(false);
 
   // Stat delta floater state — passed to VitalsHUD to show signed overlays per card.
   const [deltaFlash, setDeltaFlash] = useState<{ id: number; values: Partial<Record<keyof Stats, number>> } | null>(null);
@@ -2658,27 +2657,19 @@ function Inner() {
               >
                 {muted ? "🔇" : "🔊"}
               </button>
-              {!isMobile && (
-                <button
-                  className="clau-pill-tweaks"
-                  onClick={() => setTweaksOpen((v) => !v)}
-                  style={{
-                    ...styles.pill,
-                    cursor: "pointer",
-                    background: tweaksOpen
-                      ? "rgba(232,117,59,.2)"
-                      : "rgba(255,243,230,.07)",
-                    border: tweaksOpen
-                      ? `1px solid ${CLAU.orange}`
-                      : "1px solid rgba(255,243,230,.12)",
-                    color: tweaksOpen
-                      ? CLAU.orange
-                      : "rgba(255,243,230,.75)",
-                  }}
-                >
-                  tweaks
-                </button>
-              )}
+              <a
+                href="/memoir"
+                style={{
+                  ...styles.pill,
+                  cursor: "pointer",
+                  background: "rgba(255,243,230,.07)",
+                  border: "1px solid rgba(255,243,230,.12)",
+                  color: "rgba(255,243,230,.75)",
+                  textDecoration: "none",
+                }}
+              >
+                memoir
+              </a>
             </div>
           </div>
         </div>
@@ -3109,13 +3100,6 @@ function Inner() {
         </div>
       )}
 
-      {tweaksOpen && (
-        <TweaksPanel
-          tw={tw}
-          setTw={setTw}
-          onClose={() => setTweaksOpen(false)}
-        />
-      )}
     </div>
   );
 }
