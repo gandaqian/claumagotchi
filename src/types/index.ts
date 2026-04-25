@@ -122,6 +122,12 @@ export interface CreatureResponsePayload {
   learned_something: string | null;
   personality_deltas: PersonalityTraits;
   reaction?: Reaction;
+  // Higher-Order Thought (Rosenthal): a brief first-person observation about
+  // the creature's own state, populated sparingly (~1 turn in 4) when it
+  // genuinely notices something about itself shifting. Null on most turns to
+  // avoid meta-fatigue. NEVER commentary on the visitor — observation of
+  // SELF only. Surfaces under the reply bubble as a faint italic sub-line.
+  noticing?: string | null;
 }
 
 // Sleep / dream cycle. Each sleep event produces a consolidation row (factual
@@ -129,7 +135,7 @@ export interface CreatureResponsePayload {
 // accumulate as a sidecar to the SOUL; reflection reads them on the next
 // 30-interaction tick, and the wake-bias mechanic appends the latest REM
 // narrative to the next interaction's user prompt.
-export type DreamPhase = "consolidation" | "rem";
+export type DreamPhase = "consolidation" | "rem" | "daydream";
 
 export type DreamTriggerReason =
   | "energy"   // client-side: creature fell asleep from 0 energy
@@ -155,6 +161,7 @@ export interface StateResponse {
   creature: Creature;
   viewers_last_hour: number;
   last_dream: Dream | null;
+  last_daydream: Dream | null;
 }
 
 // Mood vocabulary the LLM speaks for ambient beats. Mirrors the frontend's

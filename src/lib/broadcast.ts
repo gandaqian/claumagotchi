@@ -27,6 +27,10 @@ export type BroadcastEvent =
       // this directly instead of mapping mood_shift → MoodKey. Unifies with
       // the ambient schema (which always carries an absolute mood).
       mood: AmbientMood | null;
+      crit?: boolean;
+      // Higher-Order Thought sub-line — sparse self-observation rendered as
+      // an italic muted line beneath the reply. Null on most turns.
+      noticing?: string | null;
     }
   | { type: "ambient"; beat: AmbientBeat };
 
