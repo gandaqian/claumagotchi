@@ -1,28 +1,10 @@
-import {
-  getCreature,
-  getRecentDreams,
-  getRecentInteractions,
-  updateCreature,
-} from "@/lib/db";
-import { buildReflectionPrompt } from "@/lib/prompts";
-import { callLLM } from "@/lib/llm";
-import {
-  formatRecalledEchoes,
-  recallMemories,
-  type RecalledMemory,
-} from "@/lib/memory";
+// Reflection-during-waking has been retired. Opus 4.7 now writes bounded
+// soul-diffs at the end of every sleep cycle (see applyOpusSoulDiff in
+// src/lib/dream.ts). The helpers below — extractKeywords, stripPreamble,
+// formatInteractions — survived the cut because dream.ts and memoir.ts
+// reuse them. Only the legacy reflectInternal pipeline is gone.
 import type { Interaction } from "@/types";
 
-// 4000 was too tight — the LLM produces a richer multi-section doc
-// (Identity + Voice + Opinions + Memorable Visitors + memory-trail +
-// Catchphrases + Fears & Joys + Current Mood + Hard Limits) that routinely
-// exceeds 4k. Truncating post-hoc amputated everything past Opinions on
-// every reflection, which silently nuked the append-only memory-trail AND
-// the Hard Limits safety contract. 7000 accommodates a ~10-entry trail
-// without being effectively unlimited.
-const MAX_DOC_CHARS = 7000;
-const RECENT_LIMIT = 30;
-const ECHO_LIMIT = 20;
 const KEYWORD_COUNT = 6;
 
 // Cheap English stopword list. Kept small on purpose — we only need to drop
@@ -67,6 +49,16 @@ export function extractKeywords(interactions: Interaction[]): string[] {
   return [...new Set([...visitorNames, ...topWords])];
 }
 
+// Truncate a string to maxChars without chopping mid-word when possible.
+// Falls back to a hard cut + ellipsis if no whitespace lives near the limit.
+export function softTruncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const slice = text.slice(0, maxChars);
+  const lastSpace = slice.lastIndexOf(" ");
+  if (lastSpace > maxChars * 0.7) return slice.slice(0, lastSpace).trimEnd() + "…";
+  return slice.trimEnd() + "…";
+}
+
 // Drops any preamble before the first markdown heading. Reasoning models
 // sometimes preface the SOUL with "Here is the rewritten document:" — if that
 // slips in, it gets baked into the persisted SOUL and compounds on every
@@ -94,60 +86,3 @@ export function formatInteractions(items: Interaction[]): string {
     .join("\n");
 }
 
-export async function reflectInternal(): Promise<string> {
-  const creature = getCreature();
-  const recent = getRecentInteractions(RECENT_LIMIT);
-
-  // Find older moments that echo the themes of the recent window. Embedding
-  // models do best on sentence-shaped, topically-focused queries — dumping
-  // all 30 interactions into one query drowns the signal in noise. Instead,
-  // use the most recent 6 interactions in natural language form, capped at
-  // ~800 chars. That captures the current vibe without swamping the encoder.
-  const recentIds = new Set(recent.map((i) => i.id));
-  const RECALL_QUERY_MAX_CHARS = 800;
-  const RECALL_QUERY_RECENT = 6;
-  const query = recent
-    .slice(0, RECALL_QUERY_RECENT)
-    .map((i) => [i.message, i.creature_response].filter(Boolean).join(" — "))
-    .filter(Boolean)
-    .join(" · ")
-    .slice(0, RECALL_QUERY_MAX_CHARS);
-  const recalled: RecalledMemory[] = query
-    ? await recallMemories(query, ECHO_LIMIT * 2)
-    : [];
-  const echoes = recalled
-    .filter((m) => !m.interactionId || !recentIds.has(m.interactionId))
-    .slice(0, ECHO_LIMIT);
-  const echoesText = formatRecalledEchoes(echoes);
-
-  // Pull the last 3 REM dreams so reflection can notice recurring imagery.
-  // Dreams never directly edit the SOUL — this is the medium-term channel
-  // through which dream motifs leak into the persona.
-  const dreams = getRecentDreams(3, "rem");
-  const dreamsText = dreams.length > 0
-    ? dreams
-        .slice()
-        .reverse() // oldest first so the model reads chronologically
-        .map((d, i) => `${i + 1}. (${d.created_at}) "${d.content}"`)
-        .join("\n")
-    : "";
-
-  const system = buildReflectionPrompt(
-    creature.personality_document,
-    formatInteractions(recent),
-    echoesText,
-    dreamsText,
-  );
-  const raw = await callLLM({
-    system,
-    user: "Write the updated personality document now. Output only the document text.",
-    mode: "reflect",
-  });
-  const trimmed = stripPreamble(raw.trim()).slice(0, MAX_DOC_CHARS);
-  if (trimmed.length === 0) {
-    console.warn("[reflect] empty response — leaving personality_document unchanged");
-    return creature.personality_document;
-  }
-  updateCreature({ personality_document: trimmed });
-  return trimmed;
-}

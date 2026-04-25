@@ -40,8 +40,13 @@ export function isAsleep(c: Creature): boolean {
   return c.energy <= 0 || (c.mood === "sleepy" && c.energy < 20);
 }
 
-export function shouldReflect(totalInteractions: number): boolean {
-  return totalInteractions > 0 && totalInteractions % 30 === 0;
+// Retired: reflection-during-waking has been folded into the sleep cycle.
+// Opus 4.7 now writes bounded soul-diffs at the end of every dream (see
+// applyOpusSoulDiff in src/lib/dream.ts), so the "every 30 interactions"
+// pass is no longer needed. Kept as a stub returning false so any straggler
+// callers compile and behave as no-op until removed.
+export function shouldReflect(): boolean {
+  return false;
 }
 
 const TRAIT_KEYS: (keyof PersonalityTraits)[] = [

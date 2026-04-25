@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  countDreamsToday,
   countInteractionsSinceLastDream,
   getFreshestDaydream,
   getCreature,
@@ -7,26 +8,32 @@ import {
   getRecentInteractions,
   insertDream,
   insertInteraction,
+  insertSoulDiff,
   minutesSinceLastDaydream,
   minutesSinceLastDream,
+  updateCreature,
 } from "@/lib/db";
 import {
   extractKeywords,
   formatInteractions,
+  softTruncate,
   stripPreamble,
 } from "@/lib/reflect";
 import {
   buildConsolidationPrompt,
   buildDaydreamPrompt,
   buildDreamPrompt,
+  buildSoulDiffPrompt,
 } from "@/lib/prompts";
-import { callLLM } from "@/lib/llm";
+import { callLLM, MODELS } from "@/lib/llm";
 import {
   formatRecalledEchoes,
   recallMemories,
   retainDream,
   type RecalledMemory,
 } from "@/lib/memory";
+import { applySoulDiff, isEmptyDiff, parseSoulDiff } from "@/lib/soul";
+import { publish } from "@/lib/broadcast";
 import type { Dream, DreamTriggerReason, Interaction } from "@/types";
 
 // Thresholds are module-level constants so they can be tuned in one place.
@@ -35,9 +42,16 @@ import type { Dream, DreamTriggerReason, Interaction } from "@/types";
 // Cooldown prevents two concurrent dream cycles from firing on overlapping
 // fire-and-forget triggers; 60s is well below every real trigger threshold.
 const BURST_THRESHOLD = 15;
-const IDLE_MINUTES = 240; // 4 hours
+// Lowered from 240 (4 hours) to 30 minutes for hackathon demo cadence —
+// the "lazy catch-up" path on /api/state needs idle dreams to fire reliably
+// when a returning visitor wakes the server. Production-grade scaling would
+// pair this with a real cron (Vercel Cron / external pinger) — see the
+// "Scaling the unconscious" section in ARCHITECTURE.md.
+const IDLE_MINUTES = 30;
 const COOLDOWN_SECONDS = 60;
 const DAYDREAM_COOLDOWN_SECONDS = 120; // 2 min — daydreams fire mid-conversation
+// Opus 4.7 is expensive (~$0.18/dream). Cap at 48 REM cycles/day ≈ $8.64/day ceiling.
+const MAX_DREAMS_PER_DAY = 48;
 const CONSOLIDATION_MAX_INTERACTIONS = 20;
 const CONSOLIDATION_MAX_CHARS = 800;
 const DREAM_MAX_CHARS = 500;
@@ -122,7 +136,7 @@ async function runDaydreamCycle(
       mode: "interact",
       temperature: 0.9,
     });
-    content = stripPreamble(raw.trim()).slice(0, 280);
+    content = softTruncate(stripPreamble(raw.trim()), 280);
   } catch (err) {
     console.error("[daydream] LLM call failed:", err);
     content = "something slipped through — a color, a sound, gone.";
@@ -189,6 +203,10 @@ export async function dreamInternal(
     console.log(`[dream] cooldown active (trigger=${triggerReason}), skipping`);
     return null;
   }
+  if (countDreamsToday() >= MAX_DREAMS_PER_DAY) {
+    console.log(`[dream] daily cap reached (${MAX_DREAMS_PER_DAY}/day), skipping`);
+    return null;
+  }
   _dreaming = true;
   try {
     return await runDreamCycle(triggerReason);
@@ -224,7 +242,7 @@ async function runDreamCycle(
       user: "Output the bullets now.",
       mode: "interact",
     });
-    consolidationText = stripPreamble(raw.trim()).slice(0, CONSOLIDATION_MAX_CHARS);
+    consolidationText = softTruncate(stripPreamble(raw.trim()), CONSOLIDATION_MAX_CHARS);
   } catch (err) {
     console.error("[dream] consolidation LLM call failed:", err);
     // Fall back to a terse auto-summary so the dream phase still has input.
@@ -267,7 +285,7 @@ async function runDreamCycle(
       mode: "reflect",
       temperature: 0.95,
     });
-    remContent = stripPreamble(raw.trim()).slice(0, DREAM_MAX_CHARS);
+    remContent = softTruncate(stripPreamble(raw.trim()), DREAM_MAX_CHARS);
   } catch (err) {
     console.error("[dream] REM LLM call failed:", err);
     remContent = "layers. squelch. the dream slipped away before i could hold it.";
@@ -320,10 +338,123 @@ async function runDreamCycle(
     }
   }
 
+  // Broadcast a catch-up dream banner when the trigger was idle and the
+  // REM landed successfully — i.e. the visitor returned after a quiet
+  // period and missed the sleep cycle that fired on their first request.
+  // The dream itself also lands in the activity feed via the synthetic
+  // interactions row above; the banner is just a "you missed this" hint.
+  if (remSucceeded && triggerReason === "idle") {
+    try {
+      const minutesIdle = Math.max(
+        0,
+        (Date.now() - new Date(creature.last_interaction_at).getTime()) / 60_000,
+      );
+      publish({
+        type: "catch_up_dream",
+        dream_id: remDream.id,
+        content: remDream.content,
+        created_at: remDream.created_at,
+        minutes_idle: minutesIdle,
+      });
+    } catch (err) {
+      console.warn("[dream] catch_up_dream broadcast failed:", err);
+    }
+  }
+
+  // ── Phase 3: Soul-diff (Opus 4.7 — the unconscious director) ───────
+  // Runs only when REM succeeded — a sentinel "layers. squelch…" REM is
+  // not a real seed for character change. Fail-soft: if Opus errors, the
+  // dream still landed; the SOUL just stays as-is this cycle.
+  if (remSucceeded) {
+    try {
+      await applyOpusSoulDiff({
+        dream: remDream,
+        consolidationText,
+        recentInteractions: recent,
+      });
+    } catch (err) {
+      console.error("[dream] soul-diff phase failed (non-fatal):", err);
+    }
+  }
+
   console.log(
     `[dream] cycle complete (trigger=${triggerReason}, interactions=${recent.length}, echoes=${echoes.length})`,
   );
   return { consolidation: consolidationDream, rem: remDream };
+}
+
+// Phase 3: ask Opus to read the dream + recent context and emit a bounded
+// JSON soul-diff. Apply it in-process to the live SOUL and persist both the
+// new SOUL and the diff itself (linked to the dream that produced it).
+//
+// All edits are bounded by applySoulDiff (length-capped, additive-by-default);
+// even a maximally-aggressive Opus output cannot grow the SOUL without bound.
+async function applyOpusSoulDiff(input: {
+  dream: Dream;
+  consolidationText: string;
+  recentInteractions: Interaction[];
+}): Promise<void> {
+  const creature = getCreature();
+  const currentSoul = creature.personality_document ?? "";
+  if (!currentSoul.trim()) {
+    console.warn("[dream:soul-diff] empty SOUL — skipping diff phase");
+    return;
+  }
+
+  const recentDreams = getRecentDreams(5, "rem");
+  const recentDreamsText = recentDreams.length > 0
+    ? recentDreams
+        .slice()
+        .reverse()
+        .map((d, i) => `${i + 1}. (${d.created_at}) "${d.content}"`)
+        .join("\n")
+    : "";
+
+  const system = buildSoulDiffPrompt({
+    currentSoul,
+    dreamContent: input.dream.content,
+    consolidationSummary: input.consolidationText,
+    recentInteractionsText: formatInteractions(input.recentInteractions),
+    recentDreamsText,
+  });
+
+  let raw = "";
+  try {
+    raw = await callLLM({
+      system,
+      user: "Output the JSON soul-diff now.",
+      mode: "deep",
+      temperature: 0.6,
+    });
+  } catch (err) {
+    console.error("[dream:soul-diff] Opus call failed:", err);
+    return;
+  }
+
+  const diff = parseSoulDiff(raw);
+  if (!diff) {
+    console.warn("[dream:soul-diff] could not parse diff JSON — leaving SOUL unchanged. raw:", raw.slice(0, 200));
+    return;
+  }
+
+  // Persist the diff regardless of whether it edits the SOUL — a no-op
+  // diff with a real rationale is still a useful timeline entry.
+  insertSoulDiff({ dreamId: input.dream.id, diff, model: MODELS.deep });
+
+  if (isEmptyDiff(diff)) {
+    console.log(`[dream:soul-diff] no-op diff (rationale="${diff.rationale.slice(0, 80)}")`);
+    return;
+  }
+
+  const nextSoul = applySoulDiff(currentSoul, diff);
+  if (nextSoul === currentSoul) {
+    console.log("[dream:soul-diff] diff applied to no effect (likely all dedup hits)");
+    return;
+  }
+  updateCreature({ personality_document: nextSoul });
+  console.log(
+    `[dream:soul-diff] SOUL updated (Δchars=${nextSoul.length - currentSoul.length}, rationale="${diff.rationale.slice(0, 80)}")`,
+  );
 }
 
 // Helper for /api/state to decide whether an idle dream is due without the
