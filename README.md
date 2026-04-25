@@ -8,7 +8,7 @@
 
 Globlet is a single shared AI creature that every visitor in the world interacts with simultaneously. It evolves its personality, memories, and appearance through collective interactions — think Twitch Plays Pokémon × Tamagotchi × a self-aware AI character. One SQLite row. One soul. Everyone.
 
-![Globlet in action](public/shots/boris_04.jpeg)
+![Globlet in action](public/shots/wild_20.jpeg)
 
 > *"ten out of ten, no notes. bald is the most honest thing a head can be. what made you ask me that right now, though."* — Globlet, to Boris
 
