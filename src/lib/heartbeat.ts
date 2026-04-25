@@ -31,9 +31,36 @@ import type {
 const TICK_MS = 12_000;
 // Number of recent ambient beats to feed back into the prompt so the model
 // can avoid repeating itself. Small — these inflate every prompt.
-const RECENT_BEATS_WINDOW = 4;
+const RECENT_BEATS_WINDOW = 6;
 // Recent visitor interactions to include for context.
 const RECENT_INTERACTIONS_WINDOW = 5;
+
+// Stop-words and common creature-voice tokens we don't treat as "topic" signal
+// when detecting repetition. Everything else is fair game.
+const AMBIENT_STOPWORDS = new Set<string>([
+  "about","above","after","again","against","also","always","and","any","are","aren","because","been","before","being","below","between","both","could","does","doing","down","each","feel","feels","felt","from","have","having","here","itself","just","keep","kind","know","like","little","more","most","much","never","only","other","over","same","slow","slowly","small","some","somehow","something","still","such","sure","taste","tastes","that","their","them","then","there","these","they","thing","things","think","thought","this","those","through","today","together","very","want","warm","were","what","when","where","which","while","will","with","would","your","yours",
+]);
+
+function tokenize(line: string): string[] {
+  return line
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !AMBIENT_STOPWORDS.has(w));
+}
+
+// Returns tokens that appear in ≥2 of the last N beats — these are the
+// topics the creature is fixating on and should cool off.
+function findOverusedTerms(recentLines: string[]): string[] {
+  const freq = new Map<string, number>();
+  for (const line of recentLines) {
+    const unique = new Set(tokenize(line));
+    for (const t of unique) freq.set(t, (freq.get(t) ?? 0) + 1);
+  }
+  return Array.from(freq.entries())
+    .filter(([, n]) => n >= 2)
+    .map(([t]) => t);
+}
 
 declare global {
   var __claumaHeartbeat:
@@ -223,9 +250,11 @@ async function generateBeat(): Promise<void> {
     }
   }
   const system = buildAmbientSystemPrompt(creature);
+  const overused = findOverusedTerms(state.recentLines);
   const user = buildAmbientUserPrompt(
     state.recentLines,
     recentInteractionsForPrompt(),
+    overused,
   );
 
   let raw: string;
@@ -251,6 +280,19 @@ async function generateBeat(): Promise<void> {
   if (parsed.line.length > AMBIENT_MAX_CHARS || wordCount > AMBIENT_MAX_WORDS) {
     console.log(`[heartbeat] dropping overly long beat (${parsed.line.length} chars, ${wordCount} words):`, parsed.line.slice(0, 80));
     return;
+  }
+
+  // Topic-fixation guard: if the new beat re-uses a token that already
+  // appeared in ≥2 of the recent beats, the creature is looping. Drop this
+  // tick and let the next one try a different subject. A missed beat is
+  // always better than a stuck groove.
+  if (overused.length > 0) {
+    const newTokens = new Set(tokenize(parsed.line));
+    const hit = overused.find((t) => newTokens.has(t));
+    if (hit) {
+      console.log(`[heartbeat] dropping beat — topic fixation on "${hit}" (overused: ${overused.join(",")})`);
+      return;
+    }
   }
 
   // Stats clamp: if the LLM picked a heavy mood but mechanical stats don't
