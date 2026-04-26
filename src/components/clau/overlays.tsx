@@ -1005,7 +1005,7 @@ export function ActionAnim({
   if (action.kind === "pet") {
     // Narrative arc: approach → gentle pats + blush → faster pats + purr → lift away + big heart burst
     const handSvg = (
-      <svg viewBox="0 0 48 60" width="48" height="60">
+      <svg viewBox="0 0 48 60" width="48" height="60" style={{ transform: "scaleY(-1)" }}>
         <rect x="14" y="40" width="20" height="20" rx="3" fill="#FFD9B8" stroke="#3a1f0e" strokeWidth="2" />
         <rect x="8" y="18" width="9" height="26" rx="4" fill="#FFD9B8" stroke="#3a1f0e" strokeWidth="2" />
         <rect x="18" y="10" width="9" height="34" rx="4" fill="#FFD9B8" stroke="#3a1f0e" strokeWidth="2" />
