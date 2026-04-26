@@ -238,7 +238,8 @@ globlet/
 │   └── skills/            # project-local superpowers skills
 │       ├── improve-creature.md
 │       ├── tune-game.md
-│       └── polish-ui.md
+│       ├── polish-ui.md
+│       └── hackathon-submission.md
 ├── src/
 │   ├── app/
 │   │   ├── layout.tsx
@@ -319,7 +320,7 @@ Three project-specific subagents in `.claude/agents/`. Invoke them when the work
 **Touches:** `src/components/clau/forms.tsx`, `src/components/clau/overlays.tsx`, `src/app/globals.css`, `src/components/clau/data.ts`.
 
 **Slash commands** in `.claude/commands/` for common tasks: `/playtest`, `/playtest-fix-loop`, `/assess-mind`, `/big-five`, `/interview`, `/theory-of-mind`, `/narrative-identity`.
-**Skills** in `.claude/skills/`: `/improve-creature`, `/tune-game`, `/polish-ui`.
+**Skills** in `.claude/skills/`: `/improve-creature`, `/tune-game`, `/polish-ui`, `/hackathon-submission` (judging criteria, Globlet's winning angles, demo structure, pre-submission checklist).
 
 ## Important Notes
 - Always include `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>` in every commit message.

@@ -43,6 +43,16 @@ yarn-error.log*
 # screenshots
 /public/shots
 
+# demo assets (voice samples, generated audio, video clips)
+/demo
+
+# demo scripts and plans (iterative drafts — not source code)
+docs/demo-script*.md
+docs/superpowers/
+
+# claude code runtime state
+.claude/scheduled_tasks.lock
+
 # deployment ops (server IPs, SSH details — keep private)
 DEPLOYMENT.md
 
