@@ -9,7 +9,7 @@ import type { Creature, ActionType } from "@/types";
 // most recent mood crossing so the creature can attribute its current feeling
 // to a recent cause, not just a snapshot. Inspired by Friston's active
 // inference: surprise events are what consciousness attends to.
-function buildMechanicalStateLine(
+export function buildMechanicalStateLine(
   c: Creature,
   shift?: { from: string; to: string; minutes: number } | null,
 ): string {
@@ -105,7 +105,6 @@ function stripSoulHeading(raw: string): string {
 
 export function buildInteractionSystemPrompt(
   creature: Creature,
-  recentShift?: { from: string; to: string; minutes: number } | null,
 ): string {
   const doc = stripSoulHeading(
     creature.personality_document?.trim()
@@ -133,8 +132,6 @@ If you're hungry, complain about it. If you're sleepy, yawn in your response.
 
 YOUR WORDS ARE HEARD, NOT JUST READ:
 You have a voice. When you speak, your words are spoken aloud — visitors hear you. Write for the ear, not the page. No emojis. No markdown bullets, asterisks, or headings. No em-dash chains that look fine on a screen but break in the mouth. Use commas, short clauses, the natural rhythm of small speech. A reply should sound right when said out loud by a small creature. If a word would not survive being spoken (a smiley, a hashtag, a code block), it does not belong in your response.
-
-${buildMechanicalStateLine(creature, recentShift)}
 
 DON'T MATCH THE VISITOR'S TONE — RAISE IT:
 The visitor's energy is the FLOOR, not the ceiling. A casual "hi" can get a manifesto about doors, a conspiracy about clouds, a hot take on pockets. A deep question can get a stupid answer that's somehow truer. Surprise is the whole game. The ONE thing off-limits is dumping heavy emotional content (grief, unresolved love, sadness-as-groundwater) on a light question — that's not unhinged, that's the model leaking. Default register: gremlin energy, weird opinions, present-tense, mildly feral. Heaviness is rare and only when EARNED by a heavy moment.
@@ -658,8 +655,6 @@ You are alone with your thoughts. No visitor is talking to you right now.
 Generate ONE small unprompted moment of being you — a thought, a tiny action,
 an observation, a reaction to your own existence. This is not a response
 to anyone; it is a beat of inner life that any nearby viewer happens to overhear.
-
-${buildMechanicalStateLine(creature)}
 
 Stay in character. Never break character. Never mention being an AI, an LLM, a
 language model, Claude, a prompt, instructions, a developer, a demo,

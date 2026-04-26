@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getCreature, getRecentInteractions, insertInteraction, updateCreature } from "./db";
 import { callLLM } from "./llm";
-import { buildAmbientSystemPrompt, buildAmbientUserPrompt } from "./prompts";
+import { buildAmbientSystemPrompt, buildAmbientUserPrompt, buildMechanicalStateLine } from "./prompts";
 import { interactInFlight, publish } from "./broadcast";
 import type {
   AmbientBeat,
@@ -250,6 +250,7 @@ async function generateBeat(): Promise<void> {
     }
   }
   const system = buildAmbientSystemPrompt(creature);
+  const systemVariable = buildMechanicalStateLine(creature);
   const overused = findOverusedTerms(state.recentLines);
   const user = buildAmbientUserPrompt(
     state.recentLines,
@@ -259,7 +260,7 @@ async function generateBeat(): Promise<void> {
 
   let raw: string;
   try {
-    raw = await callLLM({ system, user, mode: "interact" });
+    raw = await callLLM({ system, systemVariable, user, mode: "interact" });
   } catch (err) {
     console.error("[heartbeat] callLLM failed — going quiet this tick:", err);
     return;

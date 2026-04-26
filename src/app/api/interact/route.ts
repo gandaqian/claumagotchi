@@ -13,6 +13,7 @@ import {
   buildConversationalBuffer,
   buildInteractionSystemPrompt,
   buildInteractionUserPrompt,
+  buildMechanicalStateLine,
   buildMemoriesBlock,
   buildVisitorContextBlock,
   buildWakeBiasLine,
@@ -657,7 +658,7 @@ export async function POST(req: NextRequest) {
           // Pure SQL (~5ms). Lets the creature attribute its current feeling
           // to a concrete recent cause instead of a vague vibe.
           const recentShift = getRecentStatShift();
-          const system = buildInteractionSystemPrompt(snapshot, recentShift);
+          const system = buildInteractionSystemPrompt(snapshot);
           // L2.5 Working Memory — last 4 exchanges so the creature can
           // follow a conversation thread. ~5ms SQL, in user prompt so it
           // never invalidates the SOUL prefix cache.
@@ -668,10 +669,11 @@ export async function POST(req: NextRequest) {
           // present, suppress last_topic_summary to avoid duplicating the
           // most recent exchange across both prompt slots.
           const hasConvBuffer = convBuffer.length > 0;
+          const statBlock = buildMechanicalStateLine(snapshot, recentShift);
           const visitorBlock = buildVisitorContextBlock(visitor_name, visitorCtx, hasConvBuffer);
           const memoriesBlock = buildMemoriesBlock(memoryTexts);
           const systemVariable =
-            [visitorBlock, memoriesBlock].filter(Boolean).join("\n\n") || undefined;
+            [statBlock, visitorBlock, memoriesBlock].filter(Boolean).join("\n\n") || undefined;
           let user = buildInteractionUserPrompt(
             action,
             message ?? null,

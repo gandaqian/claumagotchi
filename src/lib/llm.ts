@@ -133,13 +133,14 @@ function mockResponse(mode: CallMode, opts?: CallLLMOpts): string {
 }
 
 // Build system blocks. The stable prefix (SOUL + rules) is marked ephemeral
-// for Anthropic's 5-min prompt cache (~0.1× token rate on hits). The optional
-// variable block (recalled memories) is left uncached so the stable prefix
-// always matches — memories change per turn, and injecting them into the same
-// block would bust the cache on every request that returns any results.
+// with a 1-hour TTL. 1h costs ~2× the base write rate vs ~1.25× for 5m, but
+// the SOUL only changes every ~30 interactions (reflection), so far fewer
+// re-writes happen over that window — the math strongly favors 1h.
+// The optional variable block (stats, memories, visitor context) is uncached
+// so the stable prefix always matches — these change every turn.
 function systemBlocks(stable: string, variable?: string): Anthropic.TextBlockParam[] {
   const blocks: Anthropic.TextBlockParam[] = [
-    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
+    { type: "text", text: stable, cache_control: { type: "ephemeral", ttl: "1h" } },
   ];
   if (variable) {
     blocks.push({ type: "text", text: variable });
@@ -251,6 +252,12 @@ export async function* callLLMStream(
     ) {
       full += event.delta.text;
       yield { delta: event.delta.text };
+    }
+    if (event.type === "message_delta" && event.usage) {
+      const u = event.usage as { cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+      if (u.cache_read_input_tokens || u.cache_creation_input_tokens) {
+        console.log(`[llm:cache] read=${u.cache_read_input_tokens ?? 0} created=${u.cache_creation_input_tokens ?? 0}`);
+      }
     }
   }
   return full;
