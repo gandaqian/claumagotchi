@@ -12,6 +12,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1612,7 +1613,11 @@ function Inner() {
   const [beatCount, setBeatCount] = useState(0);
   const [showTour, setShowTour] = useState(false);
   const [tourExiting, setTourExiting] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(max-width: 768px)").matches
+      : false
+  );
   const [mobileScale, setMobileScale] = useState(12);
   const mobileCreatureRef = useRef<HTMLDivElement | null>(null);
   const [chatSheetOpen, setChatSheetOpen] = useState(false);
@@ -2020,7 +2025,7 @@ function Inner() {
     } catch { /* noop */ }
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const mq = window.matchMedia("(max-width: 768px)");
     setIsMobile(mq.matches);
     const handler = (e: MediaQueryListEvent) => setIsMobile(e.matches);
@@ -2031,7 +2036,7 @@ function Inner() {
   // Mobile hero layout: add .clau-mobile-view class to html/body so the
   // @media rule's overflow:auto is suppressed (fixed layout needs overflow:hidden).
   // Also track visualViewport for keyboard-open height adjustments.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const html = document.documentElement;
     const body = document.body;
     if (isMobile) {
