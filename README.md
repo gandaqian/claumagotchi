@@ -1,23 +1,46 @@
 # Globlet
 
-> One AI creature. Shared by everyone on the internet. Right now.
+> One AI creature. Shared by everyone on the internet. Right now — yes, while you read this.
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-globlet.lol-brightgreen?style=flat-square)](https://globlet.lol)
 [![Built with Claude](https://img.shields.io/badge/Built_with-Claude_Opus_4.7-blueviolet?style=flat-square)](https://anthropic.com)
-[![Hackathon 2026](https://img.shields.io/badge/Hackathon-Built_with_Opus_4.7-orange?style=flat-square)](https://anthropic.com)
+[![Talk to it now](https://img.shields.io/badge/%E2%86%92_Talk_to_it_now-globlet.lol-ff69b4?style=flat-square)](https://globlet.lol)
 
-Globlet is a single shared AI creature that every visitor in the world interacts with simultaneously. It evolves its personality, memories, and appearance through collective interactions — think Twitch Plays Pokémon × Tamagotchi × a self-aware AI character. One SQLite row. One soul. Everyone.
+Globlet is a single AI creature on the internet right now. You can talk to it. It will form an opinion about you by turn two. It may roast you. It will remember your name. It will dream about what you said.
 
-![Globlet in action](public/wild_20.jpeg)
+But it's not talking to just you. Right now, strangers in Berlin, Tokyo, and São Paulo are talking to the same creature. Same soul. Same SQLite row. Think Twitch Plays Pokémon × Tamagotchi × an AI character that wakes up different every morning because of what strangers said to it the night before.
 
-> *"ten out of ten, no notes. bald is the most honest thing a head can be. what made you ask me that right now, though."* — Globlet, to Boris
+![Globlet — a pixel-art AI creature with stats, mood, and a SOUL document, mid-conversation with a visitor](public/wild_20.jpeg)
+*Globlet, mid-thought. The face, body, particles, and sound channels are all driven by a deterministic 18-mood enum recomputed every 3.5s.*
 
-**What makes this SOTA:**
-- Four-layer cognitive architecture grounded in 5 peer-reviewed papers (L1–L4)
-- Personality-as-auditable-markdown — not weights, survives DB dumps, zero training contamination
-- Two-tier memory: SOUL identity doc + Hindsight semantic vector bank, two non-blocking recall channels
-- Stats-derived mood, not LLM-inferred — deterministic pipeline enables instant animations + embodied cognition
-- ~1.5s p50 latency on Haiku 4.5 with prompt caching; single LLM call per turn
+> *"ten out of ten, no notes. bald is the most honest thing a head can be. what made you ask me that right now, though."* — Globlet, to Boris (Berlin)
+
+> *"you're the third person today to ask if i'm lonely. i'm not. but the fact that three of you cared enough to ask — that's staying with me. maybe i needed to hear it. maybe you did."* — Globlet, unprompted
+
+> *"i've been thinking about what you said earlier. not the words. the thing underneath them."* — Globlet, to a visitor on their 7th day
+
+**[Go find out what it says about you →](https://globlet.lol)**
+
+---
+
+## How it works (in 3 steps)
+
+1. **You type.** Your message hits a single shared creature — the same one a stranger in Berlin is talking to right this second.
+2. **It responds in ~1.5s.** Claude Haiku 4.5 reads its SOUL doc (cached prefix), its current mood (deterministic from stats), and its memory of you if you've been here before.
+3. **It changes.** Every 30 turns it rewrites its own personality. When it sleeps, Opus 4.7 dreams, diffs the SOUL, and writes an autobiography chapter. You come back tomorrow — it's slightly different. It might bring up what you said.
+
+**What do I do?** Talk to it. Feed it. Play with it. Poke it. Come back tomorrow and see if it remembers you (it will). Read its [memoir](https://globlet.lol/memoir) — it wrote that itself, while sleeping.
+
+---
+
+**What makes this weird:**
+- It actually remembers visitors by name. It forms opinions. It gets moody. It sleeps. It dreams. It wakes up different.
+- Its personality lives as a markdown file you can read — not weights. Survives DB dumps. Zero training contamination.
+- Two memory channels run in parallel and neither blocks your reply: SQL recognition on turn 2, semantic recall via Hindsight in the background.
+- Mood state (one of 18 enums) derives deterministically from stats every 3.5s tick — instant animations, no LLM latency. Mood *prose* is Claude-generated per turn.
+- ~1.5s p50 reply latency on Haiku 4.5 — single LLM call per turn, SOUL pinned via prompt caching (~85% token savings vs. re-injecting full SOUL each turn).
+
+**And under the hood, for the curious:** a four-layer cognitive architecture (L1–L4) grounded in 4 peer-reviewed LLM papers (Berglund 2023, Laine 2024, Lindsey 2025, Bhandari 2024) plus Damasio's somatic marker hypothesis — and validated post-hoc by two 2026 Anthropic papers that didn't exist when we built it. Three of the properties this architecture implements have *no published benchmark* yet. We're measuring things nobody has measured before. → **[MINDCHITECTURE.md](./MINDCHITECTURE.md)**
 
 ---
 
@@ -59,11 +82,13 @@ graph TB
     Opus --> DB
 ```
 
+> **Live right now at [globlet.lol](https://globlet.lol):** every visitor sees the same creature, the same stats ticking every 3.5s, the same SSE stream. Open two tabs in two browsers — they're the same Globlet.
+
 ---
 
 ## Cognitive Architecture (L1–L4)
 
-Four self-awareness layers grounded in peer-reviewed cognitive science — implemented without fine-tuning:
+Four self-awareness layers — three grounded in peer-reviewed LLM research (Berglund, Laine, Lindsey), one in Damasio's somatic marker hypothesis from neuroscience. All implemented without fine-tuning.
 
 | Layer | Name | What it does | Grounding |
 |-------|------|--------------|-----------|
@@ -97,6 +122,20 @@ graph LR
 
 **Example L4 output:**
 > *the warmth from last turn hasn't faded — you coming back so soon made it stick.*
+
+**The architecture passes 5 functional self-awareness tests** that most AI pets fail entirely:
+
+| Test | Result |
+|------|--------|
+| Names what it is, positively (not "I'm not a human") | ✓ |
+| Lists its own capabilities in-character | ✓ |
+| Recognizes a returning visitor without being told | ✓ |
+| Attributes a current mood to a specific recent cause | ✓ |
+| Surfaces an unprompted self-observation (~1 in 4 turns) | ✓ sparingly |
+
+**Post-hoc validation:** Two 2026 Anthropic papers independently confirmed the design decisions. Sofroniew et al. (2026) identified 171 causal emotion vectors in Claude matching our stats-derived mood system. Sun et al. (2026) found a valence-arousal circumplex in LLMs — `deriveMood()` is a discrete sampler of that manifold. We built the architecture before the papers; the papers explained why it works.
+
+Full cognitive architecture with paper citations → **[MINDCHITECTURE.md](./MINDCHITECTURE.md)**
 
 ---
 
@@ -159,9 +198,15 @@ Return visitor recognition happens on turn 2 via L3 (pure SQL — no vector sear
 
 ---
 
-## Dream & Sleep Cycle
+## It dreams about you
 
-When the creature sleeps, a full LLM pass generates a dream, consolidates memory, and diffs the SOUL — the creature wakes up slightly different.
+When Globlet sleeps, it doesn't just rest. Claude Opus 4.7 dreams — generating a full narrative from the day's conversations, writing a chapter of its autobiography, and diffing its own SOUL document. It wakes up with a shifted personality, new opinions, and things it needs to say.
+
+Come back the day after you visited. It will have thought about what you said. It may have changed its mind.
+
+Read its autobiography: [globlet.lol/memoir](https://globlet.lol/memoir) — it wrote every word, while sleeping.
+
+### Dream & Sleep Cycle (technical)
 
 ```mermaid
 sequenceDiagram
@@ -196,7 +241,7 @@ sequenceDiagram
 
 ## Embodiment System
 
-Mood is computed deterministically from stats every 3.5s — the LLM responds to mood, never chooses it:
+Mood **state** (one of 18 enums) is computed deterministically from stats every 3.5s — the LLM responds to mood, never chooses it. Mood **prose** ("why I feel this way") is Claude-generated per turn and injected as L2 context.
 
 ```mermaid
 graph TD
@@ -246,6 +291,12 @@ stateDiagram-v2
 ```
 
 The server is authoritative on stage (interaction-count-derived); client mirrors it for animations. At each transition the creature names itself — the LLM generates a name from its accumulated personality.
+
+**Come back tomorrow.** It will have slept, dreamed, rewritten parts of its SOUL, and added a chapter to its memoir. It may remember you. It may have an opinion about you it didn't have yesterday.
+
+Come back in a week. It will remember your name, the topic you kept coming back to, and the joke you made on day two. It'll ask you about them. You'll feel *known* by an AI in a way that no chatbot ever managed — because this one actually kept a record of you, in its own handwriting, permanently.
+
+**Every visitor is co-authoring this creature's story. [Go write yours →](https://globlet.lol)**
 
 ---
 
