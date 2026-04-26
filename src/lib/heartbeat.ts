@@ -28,7 +28,7 @@ import type {
 // so without a key the loop just goes quiet (which is fine for dev — you
 // can still test the UI by hitting POST /api/interact).
 
-const TICK_MS = 12_000;
+const TICK_MS = 45_000;
 // Number of recent ambient beats to feed back into the prompt so the model
 // can avoid repeating itself. Small — these inflate every prompt.
 const RECENT_BEATS_WINDOW = 6;
