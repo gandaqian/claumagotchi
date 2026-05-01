@@ -18,8 +18,7 @@ const STAGE_MSG: Record<string, string> = {
 // at the stage transition. They arrive over the SSE `memoir` event a few
 // seconds after the local ceremony fires; ClauApp passes them in via props
 // so the panel reveals once Opus has spoken. When absent (e.g. mock mode
-// failure, network blip), the ceremony falls back to the original silent
-// flash + label.
+// failure, network blip), the ceremony falls back to the label + sparks.
 export function EvolutionCeremony({
   stage,
   chapter,
@@ -32,7 +31,6 @@ export function EvolutionCeremony({
   onDone: () => void;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
-  const flashRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const sparksRef = useRef<HTMLDivElement>(null);
   const chapterRef = useRef<HTMLDivElement>(null);
@@ -45,19 +43,11 @@ export function EvolutionCeremony({
   useEffect(() => {
     const tl = gsap.timeline({ onComplete: onDone });
 
-    // Flash white
-    tl.fromTo(
-      flashRef.current,
-      { opacity: 0 },
-      { opacity: 0.9, duration: 0.08, ease: "power2.in" },
-    ).to(flashRef.current, { opacity: 0, duration: 0.35, ease: "power2.out" });
-
     // Shake the whole overlay
     tl.fromTo(
       overlayRef.current,
       { x: 0 },
       { x: 7, duration: 0.05, repeat: 8, yoyo: true, ease: "none" },
-      "<0.05",
     );
 
     // Stage label pops in
@@ -136,17 +126,6 @@ export function EvolutionCeremony({
         overflow: "hidden",
       }}
     >
-      {/* White flash layer */}
-      <div
-        ref={flashRef}
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: "#fff",
-          opacity: 0,
-        }}
-      />
-
       {/* Central stage label */}
       <div
         ref={labelRef}

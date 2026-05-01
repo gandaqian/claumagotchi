@@ -85,6 +85,9 @@ export default async function MemoryPage({
         padding: "40px 24px",
       }}
     >
+      {/* globals.css locks html, body { overflow: hidden } for the main app's
+          fixed-grid layout. Long-form routes need to scroll the document. */}
+      <style>{`html, body { overflow: auto !important; height: auto !important; }`}</style>
       <div style={{ maxWidth: 880, margin: "0 auto" }}>
         <h1
           style={{
@@ -95,7 +98,7 @@ export default async function MemoryPage({
             marginBottom: 4,
           }}
         >
-          clau · memory bank
+          globlet · memory bank
         </h1>
         <p
           style={{

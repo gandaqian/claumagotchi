@@ -809,7 +809,11 @@ export async function POST(req: NextRequest) {
           created_at: now,
         };
         insertInteraction(persistedInteraction);
-        void retainInteraction(persistedInteraction);
+        // Don't seed Hindsight with moderation-blocked rows — they store as
+        // "[removed]" and pollute later semantic recall with placeholder text.
+        if (!wasBlocked) {
+          void retainInteraction(persistedInteraction);
+        }
 
         // Invalidate this visitor's cache stamp so the upcoming warm call
         // actually rewarms (vs. being throttled by MIN_REWARM_INTERVAL_MS),

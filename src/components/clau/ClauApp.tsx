@@ -2719,6 +2719,13 @@ function Inner() {
               border: "1px solid rgba(255,243,230,.12)",
               color: "rgba(255,243,230,.6)",
             }}>memoir</a>
+            <a href="/memory" style={{
+              ...styles.pill, cursor: "pointer", padding: "2px 7px", fontSize: 9,
+              textDecoration: "none",
+              background: "rgba(255,243,230,.07)",
+              border: "1px solid rgba(255,243,230,.12)",
+              color: "rgba(255,243,230,.6)",
+            }}>memory</a>
           </div>
         </div>
 
@@ -3020,6 +3027,19 @@ function Inner() {
                 }}
               >
                 memoir
+              </a>
+              <a
+                href="/memory"
+                style={{
+                  ...styles.pill,
+                  cursor: "pointer",
+                  background: "rgba(255,243,230,.07)",
+                  border: "1px solid rgba(255,243,230,.12)",
+                  color: "rgba(255,243,230,.75)",
+                  textDecoration: "none",
+                }}
+              >
+                memory
               </a>
             </div>
           </div>

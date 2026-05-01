@@ -99,6 +99,10 @@ export default function MemoirPage() {
         minHeight: "100vh",
       }}
     >
+      {/* globals.css locks html, body { overflow: hidden; height: 100% } so
+          the main app's fixed-grid layout can claim the viewport. Long-form
+          routes like memoir need to scroll the document — opt out here. */}
+      <style>{`html, body { overflow: auto !important; height: auto !important; }`}</style>
       <header style={{ marginBottom: 32, borderBottom: "1px solid #e3d6bd", paddingBottom: 24 }}>
         <Link href="/" style={{ fontSize: 13, color: "#a07a3a", textDecoration: "none", letterSpacing: 1 }}>
           ← back to globlet
