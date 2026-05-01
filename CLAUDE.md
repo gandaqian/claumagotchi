@@ -98,10 +98,11 @@ Keep both in sync when tuning thresholds. The evolution ceremony fires from the 
 ## Environment Variables
 
 ```bash
-ANTHROPIC_API_KEY=...                    # required for real responses
-ANTHROPIC_FAST_MODEL=claude-haiku-4-5   # optional override (interact)
-ANTHROPIC_REFLECT_MODEL=claude-haiku-4-5  # optional override (reflection — bump to claude-sonnet-4-6)
-ANTHROPIC_DEEP_MODEL=claude-opus-4-7    # optional override (soul-diff + memoir — Opus is default)
+MINIMAX_API_KEY=...                     # required for real responses (get from platform.minimax.io)
+MINIMAX_MODEL=MiniMax-M2.5             # optional shared default for all tiers
+MINIMAX_FAST_MODEL=MiniMax-M2.5       # optional override (interact)
+MINIMAX_REFLECT_MODEL=MiniMax-M2.5    # optional override (reflection)
+MINIMAX_DEEP_MODEL=MiniMax-M2.5       # optional override (soul-diff + memoir)
 ADMIN_SECRET=...                        # required for POST /api/reflect (generate: openssl rand -hex 32)
 
 # Kokoro TTS sidecar (optional — Web Speech API is primary; Kokoro is secondary fallback)
@@ -122,13 +123,12 @@ HINDSIGHT_API_KEY=...                    # Hindsight's own LLM provider key
 NEXT_PUBLIC_DEMO_MODE=false             # set true to silence fake viewer chatter for demos
 ```
 
-Without `ANTHROPIC_API_KEY` the creature falls back to mock responses (`src/lib/llm.ts` mock mode).
+Without `MINIMAX_API_KEY` the creature falls back to mock responses (`src/lib/llm.ts` mock mode).
 
 ## Model IDs
-- Fast interactions: `claude-haiku-4-5` (default — cheap, fast, 200K context)
-- Reflection (~every 30 interactions): `claude-haiku-4-5` (default); set `ANTHROPIC_REFLECT_MODEL=claude-sonnet-4-6` for richer SOUL rewrites
-- Soul-diff + memoir (off hot-path, fires after each sleep cycle / stage transition): `claude-opus-4-7` (default); override with `ANTHROPIC_DEEP_MODEL`
-- Prompt caching: fast + reflect tiers use `cache_control: { type: "ephemeral" }` on the SOUL prefix — minimum cacheable prefix is 4096 tokens on Haiku 4.5
+- All tiers: `MiniMax-M2.5` (default — 204K context, reasoning model)
+- Override per tier via `MINIMAX_FAST_MODEL`, `MINIMAX_REFLECT_MODEL`, `MINIMAX_DEEP_MODEL`
+- Note: MiniMax-M2.5 outputs `<think>...</think>` reasoning blocks; these are stripped automatically in `callLLM` and the streaming extractor in the interact route
 
 ## Sound System
 
