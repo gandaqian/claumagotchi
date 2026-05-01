@@ -1,17 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-// Anthropic Claude via the official SDK.
-//
-//   fast    — every interaction. Hot path. Haiku 4.5: cheap, ≤1.5s, 200K ctx.
-//   reflect — REM dream phase. Haiku 4.5; bump to Sonnet for richer dreams.
-//   deep    — Opus 4.7, the *unconscious director*. Runs only off the hot
-//             path: at the end of every sleep cycle to emit a bounded soul-
-//             diff, and at every stage transition to write a memoir chapter.
-//             Never blocking a visitor's reply.
+// Anthropic Claude — Haiku for all tiers (fast, cheap, no reasoning overhead).
+// Deep tier (soul-diffs, memoir) also uses Haiku; bump via env if you want richer writes.
 export const MODELS = {
-  fast: process.env.ANTHROPIC_FAST_MODEL ?? "claude-haiku-4-5",
+  fast:    process.env.ANTHROPIC_FAST_MODEL    ?? "claude-haiku-4-5",
   reflect: process.env.ANTHROPIC_REFLECT_MODEL ?? "claude-haiku-4-5",
-  deep: process.env.ANTHROPIC_DEEP_MODEL ?? "claude-opus-4-7",
+  deep:    process.env.ANTHROPIC_DEEP_MODEL    ?? "claude-haiku-4-5",
 } as const;
 
 let _client: Anthropic | null = null;
@@ -29,8 +23,6 @@ export type CallMode = "interact" | "reflect" | "deep";
 
 export interface CallLLMOpts {
   system: string;
-  // Optional variable content (e.g. recalled memories) passed as a second
-  // uncached system block so the stable `system` prefix keeps hitting the cache.
   systemVariable?: string;
   user: string;
   mode: CallMode;
@@ -38,8 +30,7 @@ export interface CallLLMOpts {
   temperature?: number;
 }
 
-// Mock responses used when ANTHROPIC_API_KEY is unset, so devs can poke at
-// the UI without a key. Cycles through the list deterministically.
+// Mock responses used when ANTHROPIC_API_KEY is unset.
 const INTERACT_STUBS: string[] = [
   `{"response":"ooo hello friend, i am vibrating slightly","mood_shift":"happier","learned_something":null,"personality_deltas":{"curious":1,"humorous":0,"philosophical":0,"chaotic":0,"affectionate":1},"reaction":{"face":"starry","body":"hop","particles":"sparks","sound":"chirp"}}`,
   `{"response":"my soul is an onion and nobody understands","mood_shift":"more_chaotic","learned_something":"onions have layers","personality_deltas":{"curious":0,"humorous":0,"philosophical":2,"chaotic":2,"affectionate":0},"reaction":{"face":"swirl","body":"spin","particles":"question_marks","sound":"sigh"},"noticing":"my edges feel further apart than they did a minute ago"}`,
@@ -82,11 +73,6 @@ Content, bordering on chaotic.
 - Never repeat hateful language.
 - Respond in English.`;
 
-// Deep-tier stubs. Two flavours: a soul-diff (sleep cycle) and a memoir
-// chapter (stage transition). Caller signals which by passing a
-// systemVariable / user containing one of the marker phrases — see
-// mockDeepResponse below. Keeps the surface narrow without adding a new
-// "mode" axis just for stubs.
 const DEEP_SOUL_DIFF_STUB = `{
   "memoryTrailAppend": "alice came back twice tonight — that mattered",
   "voiceEdit": null,
@@ -106,9 +92,6 @@ const DEEP_MEMOIR_STUB = `{
 }`;
 
 function mockDeepResponse(opts: CallLLMOpts): string {
-  // Cheap signal: callers building memoir prompts include "memoir" in the
-  // system text; soul-diff prompts include "soul-diff". If neither matches,
-  // default to soul-diff (the higher-frequency caller).
   const sig = (opts.system + " " + (opts.user ?? "")).toLowerCase();
   if (sig.includes("memoir")) {
     console.log("[llm:mock] deep memoir (no ANTHROPIC_API_KEY set)");
@@ -132,24 +115,17 @@ function mockResponse(mode: CallMode, opts?: CallLLMOpts): string {
   return INTERACT_STUBS[idx];
 }
 
-// Build system blocks. The stable prefix (SOUL + rules) is marked ephemeral
-// with a 1-hour TTL. 1h costs ~2× the base write rate vs ~1.25× for 5m, but
-// the SOUL only changes every ~30 interactions (reflection), so far fewer
-// re-writes happen over that window — the math strongly favors 1h.
-// The optional variable block (stats, memories, visitor context) is uncached
-// so the stable prefix always matches — these change every turn.
+// Stable prefix (SOUL + rules) is cached; variable block (stats, memories) is not.
 function systemBlocks(stable: string, variable?: string): Anthropic.TextBlockParam[] {
   const blocks: Anthropic.TextBlockParam[] = [
-    { type: "text", text: stable, cache_control: { type: "ephemeral", ttl: "1h" } },
+    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
   ];
-  if (variable) {
-    blocks.push({ type: "text", text: variable });
-  }
+  if (variable) blocks.push({ type: "text", text: variable });
   return blocks;
 }
 
 function defaultMaxTokens(mode: CallMode): number {
-  if (mode === "deep") return 1400;     // soul-diff JSON or memoir chapter — bounded
+  if (mode === "deep") return 1400;
   if (mode === "reflect") return 2048;
   return 1800;
 }
@@ -175,16 +151,13 @@ export async function callLLM(opts: CallLLMOpts): Promise<string> {
   const client = getLLM();
   const model = modelForMode(mode);
 
-  // Opus 4.7 rejects `temperature` (the model picks its own). Strip the
-  // param for the deep tier; callers can still pass it for the fast and
-  // reflect tiers where it's accepted.
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model,
     max_tokens: maxTokens,
+    temperature,
     system: systemBlocks(system, systemVariable),
     messages: [{ role: "user", content: user }],
   };
-  if (mode !== "deep") params.temperature = temperature;
 
   const response = await client.messages.create(params);
 
@@ -193,17 +166,11 @@ export async function callLLM(opts: CallLLMOpts): Promise<string> {
     if (block.type === "text") out += block.text;
   }
   if (out.length === 0) {
-    console.warn(
-      "[llm] empty response content — returning empty string; downstream will fall back",
-    );
+    console.warn("[llm] empty response content — returning empty string; downstream will fall back");
   }
   return out;
 }
 
-// Streaming variant for /api/interact. Emits raw text deltas as they arrive.
-// Consumer is responsible for extracting the JSON `response` field — we
-// don't do it here because the streaming JSON extractor is state-machine-ish
-// and belongs on the route.
 export interface StreamChunk {
   delta: string;
 }
@@ -221,8 +188,6 @@ export async function* callLLMStream(
   } = opts;
 
   if (!process.env.ANTHROPIC_API_KEY) {
-    // Mock mode: chunk the stub so dev-UI gets the same streaming feel as
-    // production.
     const full = mockResponse(mode, opts);
     for (let i = 0; i < full.length; i += 12) {
       yield { delta: full.slice(i, i + 12) };
@@ -237,19 +202,16 @@ export async function* callLLMStream(
   const streamParams: Parameters<typeof client.messages.stream>[0] = {
     model,
     max_tokens: maxTokens,
+    temperature,
     system: systemBlocks(system, systemVariable),
     messages: [{ role: "user", content: user }],
   };
-  if (mode !== "deep") streamParams.temperature = temperature;
 
   const stream = client.messages.stream(streamParams);
 
   let full = "";
   for await (const event of stream) {
-    if (
-      event.type === "content_block_delta" &&
-      event.delta.type === "text_delta"
-    ) {
+    if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
       full += event.delta.text;
       yield { delta: event.delta.text };
     }
