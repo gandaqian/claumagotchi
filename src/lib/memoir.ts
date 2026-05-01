@@ -12,6 +12,7 @@ import { callLLM, MODELS } from "@/lib/llm";
 import { buildMemoirPrompt } from "@/lib/prompts";
 import { formatInteractions } from "@/lib/reflect";
 import { publish } from "@/lib/broadcast";
+import { appendMemoryTrailEntries } from "@/lib/soul";
 import type { Stage } from "@/types";
 
 // In-process re-entry guard. Stage transitions can fire on rapid-fire
@@ -57,6 +58,7 @@ function parseMemoir(raw: string): {
   chapter: string;
   name: string | null;
   preoccupation: string | null;
+  memoryTrailAdds: string[];
 } | null {
   if (!raw || !raw.trim()) return null;
   let body = raw.trim();
@@ -78,7 +80,13 @@ function parseMemoir(raw: string): {
       typeof obj.preoccupation === "string" && obj.preoccupation.trim()
         ? obj.preoccupation.trim()
         : null;
-    return { chapter, name, preoccupation };
+    const trailRaw = obj.memoryTrailAdds;
+    const memoryTrailAdds = Array.isArray(trailRaw)
+      ? trailRaw
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .slice(0, 3)
+      : [];
+    return { chapter, name, preoccupation, memoryTrailAdds };
   } catch {
     return null;
   }
@@ -177,6 +185,36 @@ export async function maybeWriteMemoirChapter(input: {
     if (givenName && givenName !== creature.name) {
       updateCreature({ name: givenName });
       console.log(`[memoir] creature self-named: "${givenName}"`);
+    }
+
+    // Memoir → memory-trail forward path: splice the visitors Opus called
+    // out as memorable into the live SOUL. Idempotent + capped inside
+    // appendMemoryTrailEntries. No-op when SOUL is empty (the seed loader
+    // owns bootstrap; we don't write into a vacuum here).
+    //
+    // Re-read the creature row here — the `creature` snapshot above is
+    // stale by the duration of the memoir Opus call (~3-30s on stage
+    // transitions). A parallel sleep cycle's applyOpusSoulDiff could have
+    // landed in that window, and using the stale snapshot would clobber it.
+    if (parsed.memoryTrailAdds.length > 0) {
+      const freshCreature = getCreature();
+      const currentSoul = freshCreature.personality_document ?? "";
+      if (currentSoul.trim()) {
+        const nextSoul = appendMemoryTrailEntries(
+          currentSoul,
+          parsed.memoryTrailAdds,
+        );
+        if (nextSoul !== currentSoul) {
+          updateCreature({ personality_document: nextSoul });
+          console.log(
+            `[memoir] appended ${parsed.memoryTrailAdds.length} memory-trail entries (Δchars=${nextSoul.length - currentSoul.length})`,
+          );
+        }
+      } else {
+        console.warn(
+          "[memoir] memoryTrailAdds skipped — SOUL is empty, run scripts/seed-soul-from-memoir.mjs first",
+        );
+      }
     }
 
     publish({ type: "memoir", chapter });

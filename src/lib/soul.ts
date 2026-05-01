@@ -177,6 +177,23 @@ function appendMemoryTrail(lines: string[], entry: string): string[] {
   ];
 }
 
+// Public batch helper. Splices each entry into the memory-trail block,
+// reusing the same dedup + cap logic as the soul-diff path. Pure; SOUL must
+// already be non-empty (caller's job to seed). Used by:
+//   - scripts/seed-soul-from-memoir.mjs   one-shot prod backfill
+//   - src/lib/memoir.ts                    per-chapter forward path
+export function appendMemoryTrailEntries(soul: string, entries: string[]): string {
+  if (!soul || !soul.trim()) return soul;
+  if (entries.length === 0) return soul;
+  let lines = soul.split("\n");
+  for (const raw of entries) {
+    const entry = trimCap(raw, CAP_MEMORY_TRAIL_ENTRY);
+    if (!entry) continue;
+    lines = appendMemoryTrail(lines, entry);
+  }
+  return lines.join("\n");
+}
+
 // Apply a bounded JSON soul-diff to a SOUL markdown string. Pure function
 // (no IO). All field semantics:
 //
