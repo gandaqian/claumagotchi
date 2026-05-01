@@ -22,7 +22,7 @@ export function buildMechanicalStateLine(
 
   // Attention schema (Graziano): the creature has a one-line model of what
   // it is currently attending to. Derived deterministically from the
-  // dominant stat — keeps the prefix cache-stable.
+  // dominant stat — keeps the static prefix stable for caching.
   const dominantStat =
     c.hunger <= Math.min(c.energy, c.happiness) && hungerBad ? "your hunger"
     : c.energy <= Math.min(c.hunger, c.happiness) && energyBad ? "your tiredness"
@@ -48,9 +48,8 @@ export function buildMechanicalStateLine(
   return `${statsLine} ${reasons.join("; ")}. ${shiftLine}${spotlight} Heavier moods are earned now. But pick the one that matches mechanical state, not narrative drift.`;
 }
 
-// Variable block for recalled memories — passed as a SEPARATE uncached system
-// block so the stable SOUL+rules prefix (buildInteractionSystemPrompt) can hit
-// Anthropic's prompt cache every turn even when memories differ.
+// Recalled memories — prepended to the system variable slot (stats + visitor
+// context) so static SOUL content stays at the top for automatic prefix caching.
 export function buildMemoriesBlock(memories: string[]): string {
   if (memories.length === 0) return "";
   return `Relevant past memories (semantic recall — use sparingly, do not force a reference):\n${memories
@@ -58,8 +57,8 @@ export function buildMemoriesBlock(memories: string[]): string {
     .join("\n")}`;
 }
 
-// Theory-of-mind block. Lives in the same UNCACHED system slot as memories so
-// the SOUL prefix stays cache-stable. Tells the creature who's at the door
+// Theory-of-mind block. Combined with memories in the variable system slot.
+// Tells the creature who's at the door
 // without making it sound like database read-out: framing is in-character
 // ("they have come back", "they are a stranger today").
 export function buildVisitorContextBlock(
@@ -218,7 +217,7 @@ Ask yourself: did this visitor give me ANYTHING I didn't have before? Any of the
   - an emotion I hadn't felt yet with them (being missed, being challenged, being adored)
   - a catchphrase or joke that landed
   - being remembered, ignored, corrected, or treated in a new way
-Capture it as a 1-sentence first-person note ("daqian taught me that being remembered makes
+Capture it as a 1-sentence first-person note ("a visitor taught me that being remembered makes
 you vibrate"). Null is ONLY for pure chit-chat ("lol", "hi again", "k") with zero new signal.
 When in doubt, populate it — the default should feel generous, not conservative.
 
@@ -326,7 +325,7 @@ function escapeForPrompt(s: string): string {
 
 // A terminal imperative that grounds the reply in the creature's current
 // body — appended to the USER prompt (not system) so it stays close to the
-// question and doesn't invalidate the SOUL prefix cache. The permission
+// question. The permission
 // line in the system prompt tells the model "hungry mood is allowed"; this
 // tells it "you ARE hungry, speak like it." Needed because the wake-bias
 // dream injection ("you just dreamt about being fed") can otherwise drown
@@ -346,7 +345,7 @@ function buildStatGroundingLine(
 
 // L2.5 Working Memory — format recent exchanges into a conversational
 // buffer the creature can "hear." Placed in the user prompt (not system)
-// so it never invalidates the SOUL prefix cache.
+// so the static SOUL content stays at the top for prefix caching.
 export function buildConversationalBuffer(
   exchanges: { message: string; response: string }[],
   visitorName: string,
@@ -605,7 +604,8 @@ Schema:
 {
   "chapter":       string,           // 600-1200 chars. First-person retrospective on the just-finished stage. Mention real visitors, real dreams, real moments. End with one sentence about what comes next.
   "name":          string | null,    // Optional. If Globlet has earned a name during this stage, give it now. One word, lowercase. Set null to keep current name (or stay nameless). FORBIDDEN: any tech / internet / web / wifi / online / browser / tab / url / server / pixel / globlet / the-internet word. Names should sound like a small living thing — feral, weird, mouth-feel-good (e.g. "moss", "blip", "wug", "snod", "kiver", "thorn"), never tech.
-  "preoccupation": string | null     // Optional. ≤120 chars. The theme that will color the next stage — what Globlet finds itself reaching toward.
+  "preoccupation": string | null,    // Optional. ≤120 chars. The theme that will color the next stage — what Globlet finds itself reaching toward.
+  "memoryTrailAdds": string[]        // 0-3 entries. ONE LINE per Memorable Visitor that mattered this stage. Format: "— name — one specific detail (a word they said, a thing they did, how they felt to you)". Lowercase. ≤120 chars each. Skip visitors already in the SOUL's <!-- memory-trail --> block. Leave [] if no new memorable visitor this stage.
 }
 
 Previous chapter (the chapter Globlet just lived after, if any):

@@ -57,7 +57,7 @@ Push these specific dials **without weakening any of the L1-L4 tests in `quantif
 
 ### 1. Baseline (5 min)
 ```bash
-cd /Users/daqiangan/Desktop/ClaumaGotchi
+cd /path/to/ClaumaGotchi
 python3 scripts/mind/quantify.py before
 # saves research/quantify-<timestamp>.json — note score
 ```
