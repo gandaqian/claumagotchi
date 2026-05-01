@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   Creature,
   Dream,
@@ -17,7 +18,13 @@ import type {
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "globlet.db");
-const SEED_SOUL_PATH = path.join(DATA_DIR, "seed", "soul.md");
+// Candidate paths for the seed SOUL — tried in order. Source-relative comes
+// first so cwd-surprises (PM2/Docker run from a different dir) can't silently
+// kill bootstrap; cwd-relative is the historical fallback.
+const SEED_SOUL_CANDIDATES = [
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../data/seed/soul.md"),
+  path.join(process.cwd(), "data", "seed", "soul.md"),
+];
 
 let _db: Database.Database | null = null;
 
@@ -132,15 +139,18 @@ function migrate(db: Database.Database) {
 }
 
 function readSeedSoul(): string {
-  try {
-    return fs.readFileSync(SEED_SOUL_PATH, "utf8").trim();
-  } catch (err) {
-    console.warn(
-      `[db] could not read seed soul at ${SEED_SOUL_PATH} — starting creature with empty personality_document (prompts.ts will generate a default). Error:`,
-      err,
-    );
-    return "";
+  for (const candidate of SEED_SOUL_CANDIDATES) {
+    try {
+      const contents = fs.readFileSync(candidate, "utf8").trim();
+      if (contents) return contents;
+    } catch {
+      // try next candidate
+    }
   }
+  console.error(
+    `[db] CRITICAL: could not read seed soul from any candidate path — bootstrap will leave personality_document empty. Tried: ${SEED_SOUL_CANDIDATES.join(", ")}`,
+  );
+  return "";
 }
 
 function seedIfEmpty(db: Database.Database) {

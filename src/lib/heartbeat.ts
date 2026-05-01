@@ -23,7 +23,7 @@ import type {
 // the creature visibly stop until the next successful call. This is the
 // honest signal the user explicitly chose during brainstorming.
 //
-// Dev-mode fallback: when ANTHROPIC_API_KEY is unset, callLLM falls back to
+// Dev-mode fallback: when MINIMAX_API_KEY is unset, callLLM falls back to
 // the interact-stub bank in llm.ts. We don't have an ambient stub bank,
 // so without a key the loop just goes quiet (which is fine for dev — you
 // can still test the UI by hitting POST /api/interact).
@@ -240,15 +240,12 @@ async function generateBeat(): Promise<void> {
 
   const creature = getCreature();
 
-  // Post-interaction quiet window: if a visitor just interacted, skip this
-  // tick so ambient doesn't stomp on their moment. The creature's last
-  // interaction timestamp is already tracked in the DB.
-  if (creature.last_interaction_at) {
-    const msSince = Date.now() - new Date(creature.last_interaction_at).getTime();
-    if (msSince < POST_INTERACTION_QUIET_MS) {
-      return;
-    }
-  }
+  // Only spend API tokens when a real user is active (interacted in the last 5 min).
+  // Also skip the brief quiet window right after each interaction.
+  if (!creature.last_interaction_at) return;
+  const msSinceInteract = Date.now() - new Date(creature.last_interaction_at).getTime();
+  if (msSinceInteract > 5 * 60_000) return;        // no user in last 5 min → silent
+  if (msSinceInteract < POST_INTERACTION_QUIET_MS) return; // just interacted → quiet
   const system = buildAmbientSystemPrompt(creature);
   const systemVariable = buildMechanicalStateLine(creature);
   const overused = findOverusedTerms(state.recentLines);

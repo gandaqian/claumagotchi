@@ -397,7 +397,14 @@ async function applyOpusSoulDiff(input: {
   const creature = getCreature();
   const currentSoul = creature.personality_document ?? "";
   if (!currentSoul.trim()) {
-    console.warn("[dream:soul-diff] empty SOUL — skipping diff phase");
+    // Soul-diff cannot bootstrap from zero — Opus is asked to DIFF an existing
+    // SOUL, not write a fresh one. Once we land here, every subsequent dream
+    // cycle is also a no-op until the seed loader reseeds (or the operator
+    // runs scripts/seed-soul-from-memoir.mjs). Log loudly so this dead state
+    // is visible in prod logs immediately, not silently 30 dreams later.
+    console.error(
+      "[dream:soul-diff] CRITICAL: SOUL is empty — bootstrap dead, run scripts/seed-soul-from-memoir.mjs to recover",
+    );
     return;
   }
 
